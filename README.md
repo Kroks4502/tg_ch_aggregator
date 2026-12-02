@@ -98,6 +98,16 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
 
 ### Deployment
 
+**Docker Compose variants:**
+
+| File | When to use |
+|------|-------------|
+| `docker/docker-compose.prod.yml` | Deploy on [vps-platform](https://github.com/nzvekov/vps-platform) — uses shared Postgres on the `platform` Docker network |
+| `docker/docker-compose.full.yml` | Standalone deploy with its own Postgres — fallback for a plain VPS without vps-platform |
+| `docker/docker-compose.dev.yml` | Local development |
+
+The CI workflow uses `docker-compose.prod.yml` by default.
+
 1. **Fork the repository**
 
 2. **Configure Secrets**
@@ -170,7 +180,17 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
    docker attach tg_ch_aggregator-create_sessions-1
    ```
 
-6. **Check the deployment**
+6. **Set up daily restart cron**
+
+   On the deploy server, run once to restart the bot every day at 3:00 UTC:
+
+   ```shell
+   mkdir -p /opt/tg_ch_aggregator/logs
+   (crontab -l 2>/dev/null | grep -v 'tg_ch_aggregator_backend'; \
+     echo "0 3 * * * docker restart tg_ch_aggregator_backend >> /opt/tg_ch_aggregator/logs/cron.log 2>&1") | crontab -
+   ```
+
+7. **Check the deployment**
 
    ```shell
    docker ps
