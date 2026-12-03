@@ -24,6 +24,7 @@ from plugins.bot.handlers.source.common.utils import (
 from plugins.bot.menu import Menu
 from plugins.bot.utils.chat_info import get_chat_info
 from plugins.bot.utils.links import get_channel_formatted_link
+from plugins.user.sources_monitoring.common import invalidate_active_source_cache
 
 
 @router.wait_input(initial_text="⏳ Проверка…", send_to_admins=True)
@@ -40,6 +41,7 @@ async def add_source_waiting_input(
 
     category_id = menu.path.get_value("c")
     source_obj = await _create_source(entity, category_id)
+    invalidate_active_source_cache()
 
     cat_link = await get_channel_formatted_link(category_id)
     chat_info = await get_chat_info(source_obj)
