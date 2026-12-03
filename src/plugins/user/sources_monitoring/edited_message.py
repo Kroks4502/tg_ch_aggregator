@@ -21,6 +21,7 @@ from plugins.user.sources_monitoring.common import (
     add_header,
     cut_long_message,
     get_filter_id_or_none,
+    get_input_media_for_album,
     is_monitored_filter,
     set_blocking,
 )
@@ -28,7 +29,6 @@ from plugins.user.types import Operation
 from plugins.user.utils.cleanup import cleanup_message
 from plugins.user.utils.dump import dump_message
 from plugins.user.utils.telethon_helpers import (
-    _get_album_input_media,
     edit_message_with_entities,
     msg_entities,
     msg_text,
@@ -119,7 +119,7 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
                     msg_id=history_obj.category_message_id,
                     text=msg_text(message) or "",
                     entities=msg_entities(message) or [],
-                    media=_get_album_input_media(message),
+                    media=get_input_media_for_album(message),
                 )
                 # Получаем обновлённое сообщение для сохранения в history
                 try:
