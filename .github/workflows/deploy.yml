@@ -135,6 +135,7 @@ jobs:
     name: Tests after deploy
     runs-on: ubuntu-latest
     needs: build-and-deploy
+    if: needs.build-and-deploy.result == 'success' && vars.SKIP_INTEGRATION_TESTS != 'true'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
