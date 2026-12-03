@@ -39,9 +39,7 @@ async def search_channel(inline_query: InlineQuery):
         params["query"] = f"%{inline_query.query}%"
 
     sql = text(
-        f"SELECT id, title, type FROM ({_UNION_SQL}) sub"
-        + where
-        + " ORDER BY title LIMIT :limit OFFSET :offset"
+        f"SELECT id, title, type FROM ({_UNION_SQL}) sub" + where + " ORDER BY title LIMIT :limit OFFSET :offset"
     )
 
     async with AsyncSessionLocal() as session:

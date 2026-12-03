@@ -218,7 +218,8 @@ async def get_repeated_history_id_or_none(message) -> int | None:
 
     async with AsyncSessionLocal() as session:
         return await session.scalar(
-            select(MessageHistory.id).where(
+            select(MessageHistory.id)
+            .where(
                 or_(
                     and_(
                         MessageHistory.source_id == source_chat_id,
@@ -230,7 +231,8 @@ async def get_repeated_history_id_or_none(message) -> int | None:
                     ),
                 ),
                 MessageHistory.category_message_id.isnot(None),
-            ).limit(1)
+            )
+            .limit(1)
         )
 
 

@@ -106,9 +106,7 @@ class MessageHistory(Base):
     repeat_history_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("message_history.id", ondelete="SET NULL"), nullable=True
     )
-    filter_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("filter.id", ondelete="SET NULL"), nullable=True
-    )
+    filter_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("filter.id", ondelete="SET NULL"), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

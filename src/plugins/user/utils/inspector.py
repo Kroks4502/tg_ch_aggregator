@@ -76,9 +76,7 @@ class FilterInspector:
         async with AsyncSessionLocal() as session:
             filters = (
                 await session.scalars(
-                    select(Filter).where(
-                        or_(Filter.source_id == source_id, Filter.source_id.is_(None))
-                    )
+                    select(Filter).where(or_(Filter.source_id == source_id, Filter.source_id.is_(None)))
                 )
             ).all()
         return cls(message, source_id, list(filters))

@@ -16,9 +16,7 @@ from plugins.bot.menu import Menu
 async def set_rewrite(menu: Menu, callback_query: CallbackQuery):
     source_id = menu.path.get_value("s")
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     if callback_query.data.endswith("on_rewrite/"):
         source_obj.is_rewrite = True

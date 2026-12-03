@@ -30,9 +30,7 @@ async def add_filter_with_selected_pattern(menu: Menu):
     async with AsyncSessionLocal() as session:
         base = select(Filter.pattern).where(Filter.type == filter_type_id)
         if source_id:
-            base = base.where(
-                or_(Filter.source_id == source_id, Filter.source_id.is_(None))
-            )
+            base = base.where(or_(Filter.source_id == source_id, Filter.source_id.is_(None)))
         else:
             base = base.where(Filter.source_id.is_(None))
         used_patterns = set((await session.scalars(base)).all())
@@ -43,11 +41,7 @@ async def add_filter_with_selected_pattern(menu: Menu):
         filter_enum = FILTER_MESSAGE_TYPES_BY_ID
 
     menu.add_rows_from_data(
-        [
-            ButtonData(name, value)
-            for value, name in filter_enum.items()
-            if name not in used_patterns
-        ]
+        [ButtonData(name, value) for value, name in filter_enum.items() if name not in used_patterns]
     )
 
     return await get_filter_menu_text(
