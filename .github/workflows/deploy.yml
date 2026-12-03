@@ -87,7 +87,8 @@ jobs:
             # Stop existing containers
             docker compose -f docker/docker-compose.prod.yml down || true
 
-            # Pull latest image
+            # Authenticate to GHCR and pull latest image
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             docker pull $BACKEND_IMAGE
 
             # Start services with docker compose using environment variables
