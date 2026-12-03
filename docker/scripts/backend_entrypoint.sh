@@ -31,7 +31,25 @@ done
 echo '✅ Database is ready!'
 
 echo '🔄 Applying database migrations...'
-yoyo apply --database "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}/${POSTGRES_DB}"
+DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}"
+
+HAS_ALEMBIC=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
+    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='alembic_version')" 2>/dev/null)
+HAS_YOYO=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
+    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='_yoyo_migration')" 2>/dev/null)
+
+if [ "$HAS_ALEMBIC" = "t" ]; then
+    echo 'Alembic state found — running upgrade head...'
+    alembic upgrade head
+elif [ "$HAS_YOYO" = "t" ]; then
+    # Переезд с yoyo: схема уже есть, просто помечаем baseline как применённый
+    echo 'Yoyo migrations found — stamping alembic baseline...'
+    alembic stamp 0001
+else
+    echo 'Fresh database — running full migration...'
+    alembic upgrade head
+fi
+
 if [ "$?" -ne 0 ]; then
     echo '❌ Database migrations failed!'
     exit 1
