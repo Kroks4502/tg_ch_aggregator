@@ -94,8 +94,8 @@ jobs:
             # Start services with docker compose using environment variables
             docker compose -f docker/docker-compose.prod.yml up -d
 
-            # Wait for containers to be healthy (max 1 minutes)
-            timeout=60
+            # Wait for containers to be healthy (max 2 minutes)
+            timeout=120
             elapsed=0
             interval=5
 
