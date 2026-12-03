@@ -47,7 +47,7 @@ async def test_edited_message(
     mock_edit = mocker.patch(
         "plugins.user.sources_monitoring.edited_message.edit_message_with_entities"
     )
-    mocker.patch("plugins.user.sources_monitoring.edited_message._get_album_input_media")
+    mocker.patch("plugins.user.sources_monitoring.edited_message.get_input_media_for_album")
     # get_messages нужен для получения category_message после edit
     client.get_messages = AsyncMock(return_value=[])
 
