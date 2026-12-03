@@ -29,4 +29,7 @@ aiogram_bot = Bot(
     token=BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
 )
+# shortcut: MemoryStorage — FSM-состояния (wait_input) теряются при рестарте.
+# Пользователь получит понятное сообщение (см. router._handle_wait_input).
+# Для персистентности нужен RedisStorage (aiogram-redis-storage) + Redis в стеке.
 dispatcher = Dispatcher(storage=MemoryStorage())

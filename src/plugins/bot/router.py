@@ -301,8 +301,11 @@ class CallbackQueryRouter:
 
         func = resolve(handler_key) if handler_key else None
         if func is None:
+            # FSM-состояние потеряно после рестарта (MemoryStorage не персистентен).
+            # shortcut: при переходе на RedisStorage этот блок станет не нужен.
             await state.clear()
-            logger.warning("FSM waiting state has no resolvable handler")
+            logger.warning("FSM waiting state has no resolvable handler (key=%s)", handler_key)
+            await message.reply("Сессия ввода устарела — нажмите /cancel и начните заново.")
             return
 
         # Initial-ack: «⏳ Создаю…» и т.п.

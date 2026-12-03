@@ -12,6 +12,7 @@ from plugins.bot.handlers.source.common.utils import (
     get_source_menu_text,
 )
 from plugins.bot.menu import Menu
+from plugins.user.sources_monitoring.common import invalidate_active_source_cache
 
 
 @router.page(path=r"/s/-\d+/:delete/")
@@ -43,4 +44,5 @@ async def delete_source(menu: Menu):
         session.add(source_obj)
         await session.commit()
 
+    invalidate_active_source_cache()
     return await get_source_menu_success_text(source_id=source_id, action="удален")

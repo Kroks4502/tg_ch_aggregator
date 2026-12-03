@@ -242,6 +242,11 @@ async def _get_active_source_ids() -> frozenset:
     return frozenset(ids)
 
 
+def invalidate_active_source_cache() -> None:
+    """Сбросить кэш активных источников — вызывать после добавления/удаления Source."""
+    _get_active_source_ids.cache_clear()
+
+
 async def is_monitored_filter(event) -> bool:
     """Telethon event filter: пропускает только события из активных источников."""
     chat_id = getattr(event, "chat_id", None)
