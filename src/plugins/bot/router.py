@@ -55,9 +55,9 @@ class CallbackQueryRouter:
         dispatcher.include_router(self.admin_router)
 
         # Универсальный handler ожидания текстового ввода (FSM).
-        # ~Command() — чтобы /cancel и другие команды не поглощались этим handler'ом
-        # вместо своих зарегистрированных обработчиков.
-        self.public_router.message.register(
+        # Регистрируется на admin_router: состояние WaitInput ставится только
+        # через admin-действия; ~Command() — чтобы /cancel не поглощался.
+        self.admin_router.message.register(
             self._handle_wait_input,
             StateFilter(WaitInput.waiting_text),
             ~Command(),

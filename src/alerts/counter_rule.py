@@ -54,12 +54,14 @@ async def _get_amount_messages(category_id: int | None, count_interval: int) -> 
             FROM message_history
             WHERE repeat_history_id IS NULL
               AND deleted_at IS NULL
-              AND created_at > CURRENT_TIMESTAMP - INTERVAL '{count_interval} minutes'
+              AND created_at > CURRENT_TIMESTAMP - (:count_interval * INTERVAL '1 minute')
               {category_filter}
             GROUP BY source_media_group_id
         ) t
     """)
-    params = {"category_id": category_id} if category_id else {}
+    params = {"count_interval": count_interval}
+    if category_id:
+        params["category_id"] = category_id
     async with AsyncSessionLocal() as session:
         result = await session.scalar(sql, params)
     return int(result) if result else 0

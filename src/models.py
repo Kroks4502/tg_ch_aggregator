@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, String
 from sqlalchemy.dialects.postgresql import JSONB
@@ -22,8 +22,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     username: Mapped[str] = mapped_column(String)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
-    added_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
-    last_interaction_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    last_interaction_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     def __str__(self) -> str:
         return self.username
@@ -80,7 +80,7 @@ class AlertHistory(Base):
     category_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("category.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    fired_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    fired_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     data: Mapped[dict] = mapped_column(JSONB)
     alert_rule_id: Mapped[int] = mapped_column(Integer, ForeignKey("alert_rule.id"))
 
@@ -108,7 +108,7 @@ class MessageHistory(Base):
     )
     filter_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("filter.id", ondelete="SET NULL"), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

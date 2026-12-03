@@ -209,12 +209,9 @@ async def get_repeated_history_id_or_none(message) -> int | None:
     fwd_origin = get_fwd_origin(message)
     if fwd_origin:
         source_chat_id, source_message_id = fwd_origin
-        forward_from_chat_id, forward_from_message_id = fwd_origin
     else:
         source_chat_id = message.chat_id
         source_message_id = message.id
-        forward_from_chat_id = message.chat_id
-        forward_from_message_id = message.id
 
     async with AsyncSessionLocal() as session:
         return await session.scalar(
@@ -226,8 +223,8 @@ async def get_repeated_history_id_or_none(message) -> int | None:
                         MessageHistory.source_message_id == source_message_id,
                     ),
                     and_(
-                        MessageHistory.source_forward_from_chat_id == forward_from_chat_id,
-                        MessageHistory.source_forward_from_message_id == forward_from_message_id,
+                        MessageHistory.source_forward_from_chat_id == source_chat_id,
+                        MessageHistory.source_forward_from_message_id == source_message_id,
                     ),
                 ),
                 MessageHistory.category_message_id.isnot(None),
