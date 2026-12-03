@@ -4,7 +4,7 @@ from clients import telethon_user_client
 from models import Source
 
 
-@alru_cache(maxsize=256)
+@alru_cache(maxsize=256, ttl=3600)
 async def get_chat_info(source_obj: Source) -> str:
     entity = await telethon_user_client.get_entity(source_obj.id)
     text = []

@@ -75,6 +75,13 @@ class AlbumCollector:
                 chat_id,
                 len(messages),
             )
-            await callback(messages)
+            try:
+                await callback(messages)
+            except Exception:
+                log.exception(
+                    "AlbumCollector: ошибка при обработке grouped_id=%s chat=%s",
+                    grouped_id,
+                    chat_id,
+                )
 
         self._tasks[key] = asyncio.create_task(_flush())
