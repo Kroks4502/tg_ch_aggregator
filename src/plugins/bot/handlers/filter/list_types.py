@@ -1,5 +1,6 @@
-import peewee
+from sqlalchemy import func, select
 
+from db import AsyncSessionLocal
 from filter_types import FilterType
 from models import Filter
 from plugins.bot import router
@@ -18,19 +19,18 @@ async def list_types_filters(menu: Menu):
 
     menu.add_button.filters_histories()
 
-    query = Filter.select(
-        Filter.type, peewee.fn.Count(Filter.id).alias("count")
-    ).group_by(Filter.type)
-    if source_id:
-        query = query.where(Filter.source == source_id)
-    else:
-        query = query.where(Filter.source.is_null(True))
+    async with AsyncSessionLocal() as session:
+        base = select(Filter.type, func.count(Filter.id).label("count")).group_by(Filter.type)
+        if source_id:
+            base = base.where(Filter.source_id == source_id)
+        else:
+            base = base.where(Filter.source_id.is_(None))
 
-    amounts = {i.type: i.count for i in query}
+        rows = (await session.execute(base)).all()
+
+    amounts = {r.type: r.count for r in rows}
     menu.add_rows_from_data(
-        data=[
-            ButtonData(ft.name, ft.value, amounts.get(ft.value, 0)) for ft in FilterType
-        ],
+        data=[ButtonData(ft.name, ft.value, amounts.get(ft.value, 0)) for ft in FilterType],
         postfix="f/",
     )
 

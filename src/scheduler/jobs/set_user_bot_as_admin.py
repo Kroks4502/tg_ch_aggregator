@@ -1,25 +1,36 @@
 import logging
 
-from peewee import DoesNotExist
-
-from clients import user_client
+from clients import telethon_user_client
+from db import AsyncSessionLocal
 from models import User
 from settings import USER_BOT_NAME
 
 logger = logging.getLogger(__name__)
 
 
-def set_user_bot_as_admin_job():
+async def set_user_bot_as_admin_job():
+    """Установить userbot как администратора в таблице User."""
     logger.debug("Starting job...")
-    try:
-        user_obj = User.get(id=user_client.me.id)
-        if not user_obj.is_admin:
-            user_obj.is_admin = True
-            user_obj.save()
-            logger.info(f"UserBot {user_client.me.id} set as admin")
+    me = await telethon_user_client.get_me()
+    user_id = me.id
+
+    async with AsyncSessionLocal() as session:
+        user_obj = await session.get(User, user_id)
+        if user_obj:
+            if not user_obj.is_admin:
+                user_obj.is_admin = True
+                session.add(user_obj)
+                await session.commit()
+                logger.info("UserBot %s set as admin", user_id)
+            else:
+                logger.info("UserBot %s is already admin", user_id)
         else:
-            logger.info(f"UserBot {user_client.me.id} is already admin")
-    except DoesNotExist:
-        User.create(id=user_client.me.id, username=USER_BOT_NAME, is_admin=True)
-        logger.info(f"UserBot {user_client.me.id} created and set as admin")
+            session.add(User(id=user_id, username=USER_BOT_NAME, is_admin=True))
+            await session.commit()
+            logger.info("UserBot %s created and set as admin", user_id)
+
+    import clients
+
+    clients.userbot_me_id = user_id
+
     logger.debug("Job completed")

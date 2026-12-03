@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 
-from peewee import CTE, SQL, Column, Expression, fn
+from sqlalchemy import text
 
-from models import MessageHistory
+from db import AsyncSessionLocal
 from plugins.bot import menu_params as g_params
 from plugins.bot import router
 from plugins.bot.menu import Menu
@@ -18,6 +18,49 @@ STATISTIC_TMPL = """сообщений —  | день | нед. | месяц
 STATISTIC_TITLE = "Статистика сообщений"
 COMMON_STATISTIC_TITLE = f"Общая {STATISTIC_TITLE.lower()}"
 
+_STAT_SQL = text("""
+WITH counts AS (
+    SELECT
+        created_at,
+        edited_at,
+        filter_id,
+        deleted_at,
+        data#>>'{first_message,exception,level}' AS first_msg_exc_lvl,
+        data#>>'{last_message_with_error,exception,level}' AS last_msg_exc_lvl
+    FROM message_history
+    WHERE created_at >= :interval_30d
+      AND repeat_history_id IS NULL
+      AND (:source_id::bigint IS NULL OR source_id = :source_id)
+      AND (:category_id::bigint IS NULL OR category_id = :category_id)
+)
+SELECT
+    COUNT(created_at) AS fdw_30d,
+    COUNT(created_at) FILTER (WHERE created_at >= :interval_7d) AS fdw_7d,
+    COUNT(created_at) FILTER (WHERE created_at >= :interval_1d) AS fdw_1d,
+    COUNT(edited_at) AS edited_30d,
+    COUNT(edited_at) FILTER (WHERE created_at >= :interval_7d) AS edited_7d,
+    COUNT(edited_at) FILTER (WHERE created_at >= :interval_1d) AS edited_1d,
+    COUNT(filter_id) AS filtered_30d,
+    COUNT(filter_id) FILTER (WHERE created_at >= :interval_7d) AS filtered_7d,
+    COUNT(filter_id) FILTER (WHERE created_at >= :interval_1d) AS filtered_1d,
+    COUNT(deleted_at) AS deleted_30d,
+    COUNT(deleted_at) FILTER (WHERE created_at >= :interval_7d) AS deleted_7d,
+    COUNT(deleted_at) FILTER (WHERE created_at >= :interval_1d) AS deleted_1d,
+    COUNT(*) FILTER (WHERE
+        first_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+        OR last_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+    ) AS errors_30d,
+    COUNT(*) FILTER (WHERE (
+        first_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+        OR last_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+    ) AND created_at >= :interval_7d) AS errors_7d,
+    COUNT(*) FILTER (WHERE (
+        first_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+        OR last_msg_exc_lvl IN ('WARNING', 'ERROR', 'CRITICAL')
+    ) AND created_at >= :interval_1d) AS errors_1d
+FROM counts
+""")
+
 
 @router.page(path=r"/stat/")
 async def message_history_statistics(menu: Menu):
@@ -25,95 +68,32 @@ async def message_history_statistics(menu: Menu):
     category_id = menu.path.get_value("c")
 
     params = None
-    statistic_where = None
     if source_id:
         params = (await g_params.source(source_id),)
-        statistic_where = MessageHistory.source == source_id
     elif category_id:
         params = (await g_params.category(category_id),)
-        statistic_where = MessageHistory.category == category_id
 
     menu.add_row_button("📊 Фильтры", "f/d/7")
 
+    statistic_text = await get_statistic_text(source_id=source_id, category_id=category_id)
     return get_menu_text(
         title=STATISTIC_TITLE if source_id or category_id else COMMON_STATISTIC_TITLE,
         params=params,
-        content=get_statistic_text(where=statistic_where),
+        content=statistic_text,
     )
 
 
-def get_statistic_text(where: Expression | None = None):
+async def get_statistic_text(source_id=None, category_id=None) -> str:
     current_timestamp = datetime.now()
-    interval_1d = current_timestamp - timedelta(days=1)
-    interval_7d = current_timestamp - timedelta(days=7)
-    interval_30d = current_timestamp - timedelta(days=30)
-
-    base_where = (
-        (MessageHistory.created_at >= interval_30d)
-        & (MessageHistory.repeat_history_id.is_null(True))
+    params = dict(
+        interval_30d=current_timestamp - timedelta(days=30),
+        interval_7d=current_timestamp - timedelta(days=7),
+        interval_1d=current_timestamp - timedelta(days=1),
+        source_id=source_id,
+        category_id=category_id,
     )
-    if where is not None:
-        base_where = base_where & where
 
-    counts_cte = (
-        MessageHistory.select(
-            MessageHistory.created_at,
-            MessageHistory.edited_at,
-            MessageHistory.filter_id,
-            MessageHistory.deleted_at,
-            MessageHistory.data.path("first_message", "exception", "level").alias(
-                "first_msg_exc_lvl"
-            ),
-            MessageHistory.data.path(
-                "last_message_with_error", "exception", "level"
-            ).alias("last_msg_exc_lvl"),
-        )
-        .where(base_where)
-        .cte("Counts")
-    )
-    created_at = counts_cte.c.created_at
-    edited_at = counts_cte.c.edited_at
-    deleted_at = counts_cte.c.deleted_at
-    filter_id = counts_cte.c.filter_id
+    async with AsyncSessionLocal() as session:
+        row = (await session.execute(_STAT_SQL, params)).mappings().one()
 
-    errors_count_case = SQL(
-        "CASE WHEN ("
-        "first_msg_exc_lvl in ('WARNING', 'ERROR', 'CRITICAL')"
-        "OR last_msg_exc_lvl in ('WARNING', 'ERROR', 'CRITICAL')"
-        ") THEN 1 END"
-    )
-    query = (
-        MessageHistory.select(
-            fn.COUNT(created_at).alias("fdw_30d"),
-            get_sub_query(counts_cte, created_at, interval_7d, "fdw_7d"),
-            get_sub_query(counts_cte, created_at, interval_1d, "fdw_1d"),
-            fn.COUNT(edited_at).alias("edited_30d"),
-            get_sub_query(counts_cte, edited_at, interval_7d, "edited_7d"),
-            get_sub_query(counts_cte, edited_at, interval_1d, "edited_1d"),
-            fn.COUNT(filter_id).alias("filtered_30d"),
-            get_sub_query(counts_cte, filter_id, interval_7d, "filtered_7d"),
-            get_sub_query(counts_cte, filter_id, interval_1d, "filtered_1d"),
-            fn.COUNT(counts_cte.c.deleted_at).alias("deleted_30d"),
-            get_sub_query(counts_cte, deleted_at, interval_7d, "deleted_7d"),
-            get_sub_query(counts_cte, deleted_at, interval_1d, "deleted_1d"),
-            fn.COUNT(errors_count_case).alias("errors_30d"),
-            get_sub_query(counts_cte, errors_count_case, interval_7d, "errors_7d"),
-            get_sub_query(counts_cte, errors_count_case, interval_1d, "errors_1d"),
-        )
-        .from_(counts_cte)
-        .with_cte(counts_cte)
-    )
-    return f"`{STATISTIC_TMPL.format(**next(iter(query.dicts())))}`"
-
-
-def get_sub_query(
-    counts_cte: CTE,
-    count_col: Column | SQL,
-    interval: datetime,
-    alias: str,
-):
-    return (
-        counts_cte.select(fn.COUNT(count_col))
-        .where(counts_cte.c.created_at >= interval)
-        .alias(alias)
-    )
+    return f"`{STATISTIC_TMPL.format(**row)}`"

@@ -1,6 +1,7 @@
-from pyrogram import Client
-from pyrogram.types import Message
+from aiogram import Bot
+from aiogram.types import Message
 
+from db import AsyncSessionLocal
 from models import Category
 from plugins.bot import router, validators
 from plugins.bot.constants.settings import MAX_LENGTH_CATEGORY_NAME
@@ -20,7 +21,7 @@ from plugins.bot.utils.links import get_channel_formatted_link
 
 @router.wait_input(back_step=2, send_to_admins=True)
 async def edit_category_title_waiting_input(
-    client: Client,
+    bot: Bot,
     message: Message,
     menu: Menu,
 ):
@@ -28,16 +29,21 @@ async def edit_category_title_waiting_input(
     validators.text_length_less_than(message, MAX_LENGTH_CATEGORY_NAME)
 
     category_id = menu.path.get_value("c")
-    category_obj: Category = Category.get(category_id)
 
-    chat = await client.get_chat(chat_id=category_id)
+    async with AsyncSessionLocal() as session:
+        category_obj = await session.get(Category, category_id)
+
+    chat = await bot.get_chat(chat_id=category_id)
 
     old_title = chat.title
     new_title = CATEGORY_NAME_TPL.format(message.text)
-    await chat.set_title(title=new_title)
+    await bot.set_chat_title(chat_id=category_id, title=new_title)
 
-    category_obj.title = new_title
-    category_obj.save()
+    async with AsyncSessionLocal() as session:
+        category_obj = await session.get(Category, category_id)
+        category_obj.title = new_title
+        session.add(category_obj)
+        await session.commit()
 
     get_channel_formatted_link.cache_clear()
 

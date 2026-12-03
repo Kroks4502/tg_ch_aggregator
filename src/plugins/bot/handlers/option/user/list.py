@@ -1,4 +1,7 @@
-from clients import user_client
+from sqlalchemy import desc, func, select
+
+from clients import userbot_me_id
+from db import AsyncSessionLocal
 from models import User
 from plugins.bot import router
 from plugins.bot.constants import symbols
@@ -10,30 +13,23 @@ from utils.menu import ButtonData
 
 @router.page(path=r"/u/", pagination=True)
 async def list_users(menu: Menu):
-    query = User.select(
-        User.id,
-        User.username,
-        User.is_admin,
-    ).order_by(
-        User.is_admin.desc(),
-        User.last_interaction_at.desc(),
-    )
+    async with AsyncSessionLocal() as session:
+        base = select(User).order_by(desc(User.is_admin), desc(User.last_interaction_at))
+        total = await session.scalar(select(func.count()).select_from(base.subquery()))
+        pagination = menu.set_pagination(total_items=total)
+        rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()
 
-    pagination = menu.set_pagination(total_items=query.count())
     menu.add_rows_from_data(
-        data=[
-            ButtonData(_get_title_for_user(i), i.id, 0)
-            for i in query.paginate(pagination.page, pagination.size)
-        ],
+        data=[ButtonData(_get_title_for_user(i), i.id, 0) for i in rows],
     )
 
     return get_menu_text(title=PLURAL_USER_TITLE)
 
 
-def _get_title_for_user(user: User):
+def _get_title_for_user(user: User) -> str:
     symbol = ""
 
-    if user_client.me.id == user.id:
+    if userbot_me_id == user.id:
         symbol = f"{symbols.USER_BOT} "
     elif user.is_admin:
         symbol = f"{symbols.ADMIN} "

@@ -1,3 +1,6 @@
+from sqlalchemy import select
+
+from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router
 from plugins.bot.constants.text import QUESTION_EDIT_PAGE
@@ -9,10 +12,8 @@ from plugins.bot.menu import Menu
 @router.page(path=r"/s/-\d+/:edit/")
 async def edit_source(menu: Menu):
     source_id = menu.path.get_value("s")
-    source_obj: Source = Source.get(
-        id=source_id,
-        is_deleted=False,
-    )
+    async with AsyncSessionLocal() as session:
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     menu.add_row_button("Категорию", "nc")
     menu.add_row_button("Псевдоним", "alias")

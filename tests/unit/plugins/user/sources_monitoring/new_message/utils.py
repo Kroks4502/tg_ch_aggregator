@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from pytest_mock import MockerFixture
 
@@ -22,6 +22,8 @@ ALL = [
     setup_json_loads,
 ]
 
+_mock_session = None
+
 
 def default_new_message_log_asserts(caplog) -> None:
     default_log_asserts(caplog=caplog, operation=Operation.NEW)
@@ -44,15 +46,35 @@ def setup_filtered(mocker: MockerFixture, return_value=...) -> MagicMock:
 
 
 def setup_source(mocker: MockerFixture, return_value=...) -> MagicMock:
-    mock = mocker.patch("plugins.user.sources_monitoring.new_message.Source")
-    set_return_value(mock, return_value)
-    return mock
+    global _mock_session
+    mock_source = MagicMock() if return_value is ... else return_value
+
+    _mock_session = AsyncMock()
+    _mock_session.get = AsyncMock(return_value=mock_source)
+    _mock_session.add = Mock()
+    _mock_session.commit = AsyncMock()
+    _mock_session.scalar = AsyncMock(return_value=None)
+
+    mock_ctx = MagicMock()
+    mock_ctx.__aenter__ = AsyncMock(return_value=_mock_session)
+    mock_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    mocker.patch(
+        "plugins.user.sources_monitoring.new_message.AsyncSessionLocal",
+        return_value=mock_ctx,
+    )
+    return mock_source
 
 
-def setup_history_save(mocker: MockerFixture) -> MagicMock:
+def setup_history_save(mocker: MockerFixture) -> Mock:
+    # _mock_session должен быть уже создан в setup_source
+    return _mock_session.add
+
+
+def setup_check_regex_alert(mocker: MockerFixture) -> MagicMock:
+    """Мок для check_message_by_regex_alert_rule (Telethon-версия вызывает после отправки)."""
     return mocker.patch(
-        "plugins.user.sources_monitoring.new_message.MessageHistory.save",
-        autospec=True,
+        "plugins.user.sources_monitoring.new_message.check_message_by_regex_alert_rule",
     )
 
 
@@ -65,12 +87,12 @@ def history_new_message_asserts(
 ) -> None:
     assert history.source_id is input_source.id
     assert history.source_message_id is input_message.id
-    assert history.source_media_group_id is input_message.media_group_id
+    # Telethon: grouped_id (был media_group_id)
+    assert history.source_media_group_id is input_message.grouped_id
 
-    assert history.source_forward_from_chat_id is input_message.forward_from_chat.id
-    assert (
-        history.source_forward_from_message_id is input_message.forward_from_message_id
-    )
+    # Telethon: forward origin через get_fwd_origin() — None если message.fwd_from is None
+    assert history.source_forward_from_chat_id is None
+    assert history.source_forward_from_message_id is None
 
     assert history.category_id is input_source.category_id
     assert history.repeat_history_id is repeat_history_id
@@ -88,5 +110,6 @@ def history_with_category_asserts(
 ) -> None:
     assert history.category_message_rewritten is input_source.is_rewrite
     assert history.category_message_id is mock_category_msg.id
-    assert history.category_media_group_id is mock_category_msg.media_group_id
+    # Telethon: grouped_id (был media_group_id)
+    assert history.category_media_group_id is mock_category_msg.grouped_id
     assert "category" in history.data["first_message"]

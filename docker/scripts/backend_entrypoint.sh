@@ -31,20 +31,39 @@ done
 echo '✅ Database is ready!'
 
 echo '🔄 Applying database migrations...'
-yoyo apply --database "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}/${POSTGRES_DB}"
+DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}"
+
+HAS_ALEMBIC=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
+    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='alembic_version')" 2>/dev/null)
+HAS_YOYO=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
+    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='_yoyo_migration')" 2>/dev/null)
+
+if [ "$HAS_ALEMBIC" = "t" ]; then
+    echo 'Alembic state found — running upgrade head...'
+    alembic upgrade head
+elif [ "$HAS_YOYO" = "t" ]; then
+    # Переезд с yoyo: схема уже есть, просто помечаем baseline как применённый
+    echo 'Yoyo migrations found — stamping alembic baseline...'
+    alembic stamp 0001
+else
+    echo 'Fresh database — running full migration...'
+    alembic upgrade head
+fi
+
 if [ "$?" -ne 0 ]; then
     echo '❌ Database migrations failed!'
     exit 1
 fi
 echo '✅ Database migrations applied!'
 
-echo '🔄 Waiting for Telegram sessions...'
-while [ ! -f /app/sessions/user.session ] || [ ! -f /app/sessions/bot.session ]; do
-    echo 'Input authorization parameters into container "create_sessions" use the following command:'
-    echo 'docker logs --tail 20 tg_ch_aggregator-create_sessions-1 && docker attach tg_ch_aggregator-create_sessions-1'
+echo '🔄 Waiting for Telegram user session...'
+# aiogram-бот работает через BOT_TOKEN (файл сессии не нужен).
+# Ждём только user.session (Telethon userbot).
+while [ ! -f /app/sessions/user.session ]; do
+    echo 'Waiting for user.session. Run: python create_tg_sessions.py --telethon'
     sleep 5;
 done
-echo '✅ Telegram sessions are ready!'
+echo '✅ Telegram user session is ready!'
 
 cd src
 

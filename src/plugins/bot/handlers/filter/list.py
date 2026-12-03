@@ -1,3 +1,6 @@
+from sqlalchemy import func, select
+
+from db import AsyncSessionLocal
 from models import Filter
 from plugins.bot import router
 from plugins.bot.handlers.filter.common.constants import (
@@ -15,29 +18,27 @@ async def list_filters(menu: Menu):
     filter_type_id = menu.path.get_value("ft")
     source_id = menu.path.get_value("s")
 
-    if menu.is_admin_user() and filter_type_id:
+    if await menu.is_admin_user() and filter_type_id:
         menu.add_button.add()
 
-    if filter_type_id:
-        title_common = PLURAL_COMMON_FILTER_TITLE
-        if source_id:
-            query = Filter.select().where(
-                (Filter.source == source_id) & (Filter.type == filter_type_id)
-            )
+    async with AsyncSessionLocal() as session:
+        if filter_type_id:
+            title_common = PLURAL_COMMON_FILTER_TITLE
+            if source_id:
+                base = select(Filter).where(Filter.source_id == source_id, Filter.type == filter_type_id)
+            else:
+                base = select(Filter).where(Filter.source_id.is_(None), Filter.type == filter_type_id)
         else:
-            query = Filter.select().where(
-                Filter.source.is_null(True) & (Filter.type == filter_type_id)
-            )
-    else:
-        title_common = ALL_PLURAL_FILTER_TITLE
-        query = Filter.select()
+            title_common = ALL_PLURAL_FILTER_TITLE
+            base = select(Filter)
 
-    pagination = menu.set_pagination(total_items=query.count())
+        total = await session.scalar(select(func.count()).select_from(base.subquery()))
+        pagination = menu.set_pagination(total_items=total)
+
+        rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()
+
     menu.add_rows_from_data(
-        data=[
-            ButtonData(i.pattern, i.id, 0)
-            for i in query.paginate(pagination.page, pagination.size)
-        ],
+        data=[ButtonData(i.pattern, i.id, 0) for i in rows],
     )
 
     return await get_filter_menu_text(

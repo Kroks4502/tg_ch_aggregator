@@ -1,5 +1,6 @@
-from pyrogram.types import Message
+from aiogram.types import Message
 
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -84,16 +85,20 @@ async def add_counter_alert_rule(
     except ValueError:
         raise ValueError(ERROR_INVALID_THRESHOLD)
 
-    rule_obj = AlertRule.create(
-        user_id=message.from_user.id,
-        category_id=category_id,
-        type="counter",
-        config=dict(
-            job_interval=job_interval,
-            count_interval=count_interval,
-            threshold=threshold,
-        ),
-    )
+    async with AsyncSessionLocal() as session:
+        rule_obj = AlertRule(
+            user_id=message.from_user.id,
+            category_id=category_id,
+            type="counter",
+            config=dict(
+                job_interval=job_interval,
+                count_interval=count_interval,
+                threshold=threshold,
+            ),
+        )
+        session.add(rule_obj)
+        await session.commit()
+        await session.refresh(rule_obj)
 
     add_evaluation_counter_rule_job(alert_rule=rule_obj)
 

@@ -1,8 +1,10 @@
 import logging
 
-from pyrogram.errors import RPCError
+from aiogram.exceptions import TelegramAPIError
+from sqlalchemy import select
 
-from clients import bot_client, user_client
+from clients import aiogram_bot
+from db import AsyncSessionLocal
 from models import User
 
 logger = logging.getLogger(__name__)
@@ -11,17 +13,25 @@ logger = logging.getLogger(__name__)
 async def update_users_info_job():
     """Обновить информацию о пользователях бота."""
     logger.debug("Starting job...")
-    for db_user in User.select().where(User.id != user_client.me.id):
-        logger.debug(f"Updating info about user {db_user.id}...")
+
+    from clients import userbot_me_id
+
+    async with AsyncSessionLocal() as session:
+        users = (await session.scalars(select(User).where(User.id != userbot_me_id))).all()
+
+    for db_user in users:
+        logger.debug("Updating info about user %s...", db_user.id)
         try:
-            tg_user = await bot_client.get_users(db_user.id)
-            if tg_user.username and db_user.username != tg_user.username:
-                db_user.username = tg_user.username
-                db_user.save()
-                logger.info(f"Username for user {db_user.id} updated")
-        except RPCError as e:
-            logger.error(
-                f"При обновлении информации о пользователях произошла ошибка: {e}",
-                exc_info=True,
-            )
+            tg_chat = await aiogram_bot.get_chat(db_user.id)
+            if tg_chat.username and db_user.username != tg_chat.username:
+                async with AsyncSessionLocal() as session:
+                    obj = await session.get(User, db_user.id)
+                    if obj:
+                        obj.username = tg_chat.username
+                        session.add(obj)
+                        await session.commit()
+                logger.info("Username for user %s updated", db_user.id)
+        except TelegramAPIError as e:
+            logger.error("При обновлении информации о пользователях произошла ошибка: %s", e, exc_info=True)
+
     logger.debug("Job completed")

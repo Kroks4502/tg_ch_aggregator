@@ -1,3 +1,4 @@
+from db import AsyncSessionLocal
 from models import Category
 from plugins.bot import router
 from plugins.bot.handlers.category.common.constants import QUESTION_CONF_DEL
@@ -23,11 +24,13 @@ async def category_deletion_confirmation(menu: Menu):
 @router.page(path=r"/c/-\d+/:delete/:y/", back_step=3, send_to_admins=True)
 async def delete_category(menu: Menu):
     category_id = menu.path.get_value("c")
-    category_obj: Category = Category.get(category_id)
 
-    category_obj.delete_instance()
+    async with AsyncSessionLocal() as session:
+        category_obj = await session.get(Category, category_id)
+        await session.delete(category_obj)
+        await session.commit()
 
     return await get_category_menu_success_text(
-        category_id=category_obj.id,
+        category_id=category_id,
         action="удалена",
     )
