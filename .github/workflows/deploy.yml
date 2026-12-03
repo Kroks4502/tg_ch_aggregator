@@ -136,7 +136,7 @@ jobs:
     name: Tests after deploy
     runs-on: ubuntu-latest
     needs: build-and-deploy
-    if: needs.build-and-deploy.result == 'success' && vars.SKIP_INTEGRATION_TESTS != 'true'
+    if: needs.build-and-deploy.result == 'success'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -165,6 +165,7 @@ jobs:
           pytest tests/unit/ -v --tb=short
 
       - name: Run integration tests
+        if: vars.SKIP_INTEGRATION_TESTS != 'true'
         env:
           TEST_TELEGRAM_BOT_TOKEN: ${{ secrets.TEST_TELEGRAM_BOT_TOKEN }}
           TEST_TELEGRAM_SOURCE_CHANNEL_ID: ${{ secrets.TEST_TELEGRAM_SOURCE_CHANNEL_ID }}
