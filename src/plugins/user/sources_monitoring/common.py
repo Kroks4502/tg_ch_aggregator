@@ -5,9 +5,10 @@
 import logging
 
 from async_lru import alru_cache
-from peewee import DoesNotExist
+from sqlalchemy import select
 from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
 
+from db import AsyncSessionLocal
 from models import MessageHistory, Source
 from plugins.user.exceptions import (
     MessageBlockedByIdError,
@@ -58,9 +59,9 @@ def set_blocking(operation: Operation, message, block_value: int) -> MessagesLoc
     return blocked
 
 
-def get_filter_id_or_none(message, source_id: int) -> int | None:
+async def get_filter_id_or_none(message, source_id: int) -> int | None:
     """Получить ID фильтра, который не прошёл текст сообщения."""
-    inspector = FilterInspector(message=message, source_id=source_id)
+    inspector = await FilterInspector.create(message=message, source_id=source_id)
 
     if filter_obj := inspector.check_message_type():
         return filter_obj.id
@@ -179,7 +180,7 @@ def is_media_message_with_caption(operation: Operation, message) -> bool:
     raise MessageMediaWithoutCaptionError(operation=operation, message=message)
 
 
-def get_reply_to(message) -> int | None:
+async def get_reply_to(message) -> int | None:
     """
     Получить ID сообщения в категории, на которое нужно ответить.
 
@@ -193,16 +194,15 @@ def get_reply_to(message) -> int | None:
     if not reply_msg_id:
         return None
 
-    try:
-        history_msg = MessageHistory.get(
-            (MessageHistory.source_id == message.chat_id)
-            & (MessageHistory.source_message_id == reply_msg_id)
-            & MessageHistory.category_message_id.is_null(False)
-            & MessageHistory.deleted_at.is_null()
+    async with AsyncSessionLocal() as session:
+        return await session.scalar(
+            select(MessageHistory.category_message_id).where(
+                MessageHistory.source_id == message.chat_id,
+                MessageHistory.source_message_id == reply_msg_id,
+                MessageHistory.category_message_id.isnot(None),
+                MessageHistory.deleted_at.is_(None),
+            )
         )
-        return history_msg.category_message_id
-    except DoesNotExist:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +237,9 @@ def _get_fwd_link_by_ids(fwd_chat_id: int, fwd_msg_id: int, entity=None) -> str:
 @alru_cache(ttl=60)
 async def _get_active_source_ids() -> frozenset:
     """Получить множество ID активных источников (с кешированием 60 сек)."""
-    return frozenset(row[0] for row in Source.select(Source.id).where(Source.is_deleted == False).tuples())
+    async with AsyncSessionLocal() as session:
+        ids = (await session.scalars(select(Source.id).where(Source.is_deleted.is_(False)))).all()
+    return frozenset(ids)
 
 
 async def is_monitored_filter(event) -> bool:

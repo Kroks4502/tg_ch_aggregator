@@ -1,9 +1,6 @@
-import logging
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from gevent.socket import wait_read, wait_write  # noqa
-from playhouse.postgres_ext import PostgresqlExtDatabase
-from psycopg2 import extensions
-
+from common.db_json_fields import DBJsonFieldEncoder
 from settings import (
     POSTGRES_DB,
     POSTGRES_HOST,
@@ -12,38 +9,25 @@ from settings import (
     POSTGRES_USER,
 )
 
-
-def patch_psycopg2():
-    extensions.set_wait_callback(_psycopg2_gevent_callback)
-
-
-def _psycopg2_gevent_callback(conn, timeout=None):
-    while True:
-        state = conn.poll()
-        if state == extensions.POLL_OK:
-            break
-        if state == extensions.POLL_READ:
-            wait_read(conn.fileno(), timeout=timeout)
-        elif state == extensions.POLL_WRITE:
-            wait_write(conn.fileno(), timeout=timeout)
-        else:
-            raise ValueError("poll() returned unexpected result")
+_engine = None
+_session_factory = None
 
 
-def connect():
-    con_result = psql_db.connect(reuse_if_open=True)
-    if not con_result:
-        logging.warning("Connection already opened.")
+def get_engine():
+    global _engine
+    if _engine is None:
+        _engine = create_async_engine(
+            f"postgresql+asyncpg://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}",
+            echo=False,
+            pool_pre_ping=True,
+            json_serializer=DBJsonFieldEncoder.json_dumper,
+        )
+    return _engine
 
 
-def close_connection():
-    psql_db.close()
-
-
-psql_db = PostgresqlExtDatabase(
-    POSTGRES_DB,
-    user=POSTGRES_USER,
-    password=POSTGRES_PASSWORD,
-    host=POSTGRES_HOST,
-    port=POSTGRES_PORT,
-)
+def AsyncSessionLocal() -> AsyncSession:  # noqa: N802
+    """Создаёт новую сессию, инициализируя движок при первом вызове."""
+    global _session_factory
+    if _session_factory is None:
+        _session_factory = async_sessionmaker(get_engine(), expire_on_commit=False, class_=AsyncSession)
+    return _session_factory()

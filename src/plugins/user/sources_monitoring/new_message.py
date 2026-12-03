@@ -1,10 +1,11 @@
 import logging
 
-from peewee import DoesNotExist
+from sqlalchemy import and_, or_, select
 from telethon import errors as telethon_errors
 
 from alerts.regex_rule import check_message_by_regex_alert_rule
 from common.notifier_registry import get_user_error_notifier
+from db import AsyncSessionLocal
 from models import MessageHistory, Source
 from plugins.user.exceptions import (
     MessageBadRequestError,
@@ -102,13 +103,14 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             block_value=first_msg.grouped_id or first_msg.id,
         )
 
-        source = Source.get(first_msg.chat_id)
+        async with AsyncSessionLocal() as session:
+            source = await session.get(Source, first_msg.chat_id)
 
         repeated = False
         filtered = False
         for msg in source_messages:
-            repeat_history_id = get_repeated_history_id_or_none(msg)
-            filter_id = get_filter_id_or_none(message=msg, source_id=source.id)
+            repeat_history_id = await get_repeated_history_id_or_none(msg)
+            filter_id = await get_filter_id_or_none(message=msg, source_id=source.id)
             repeated = repeated or bool(repeat_history_id)
             filtered = filtered or bool(filter_id)
 
@@ -186,8 +188,11 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         if exc and (history_obj := history.get(first_msg.id)):
             history_obj.data["first_message"]["exception"] = exc.to_dict()
 
-        for history_obj in history.values():
-            history_obj.save()
+        if history:
+            async with AsyncSessionLocal() as session:
+                for history_obj in history.values():
+                    session.add(history_obj)
+                await session.commit()
 
         if source_messages:
             try:
@@ -199,40 +204,34 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
                 pass
 
 
-def get_repeated_history_id_or_none(message) -> int | None:
+async def get_repeated_history_id_or_none(message) -> int | None:
     """Проверить, пересылалось ли сообщение раньше (дедупликация)."""
     fwd_origin = get_fwd_origin(message)
     if fwd_origin:
-        # Сообщение переслано из другого чата
         source_chat_id, source_message_id = fwd_origin
         forward_from_chat_id, forward_from_message_id = fwd_origin
     else:
-        # Обычное сообщение — проверяем по самому сообщению
         source_chat_id = message.chat_id
         source_message_id = message.id
         forward_from_chat_id = message.chat_id
         forward_from_message_id = message.id
 
-    mh: type[MessageHistory] = MessageHistory.alias()
-    try:
-        history_obj = (
-            mh.select(mh.id)
-            .where(
-                (
-                    ((mh.source_id == source_chat_id) & (mh.source_message_id == source_message_id))
-                    | (
-                        (mh.source_forward_from_chat_id == forward_from_chat_id)
-                        & (mh.source_forward_from_message_id == forward_from_message_id)
-                    )
-                )
-                & (mh.category_message_id != None)  # noqa: E711
-            )
-            .get()
+    async with AsyncSessionLocal() as session:
+        return await session.scalar(
+            select(MessageHistory.id).where(
+                or_(
+                    and_(
+                        MessageHistory.source_id == source_chat_id,
+                        MessageHistory.source_message_id == source_message_id,
+                    ),
+                    and_(
+                        MessageHistory.source_forward_from_chat_id == forward_from_chat_id,
+                        MessageHistory.source_forward_from_message_id == forward_from_message_id,
+                    ),
+                ),
+                MessageHistory.category_message_id.isnot(None),
+            ).limit(1)
         )
-    except DoesNotExist:
-        return None
-
-    return history_obj.id
 
 
 async def new_one_message(client, message, source: Source, disable_notification: bool = False):
@@ -242,7 +241,7 @@ async def new_one_message(client, message, source: Source, disable_notification:
     if not source.is_rewrite:
         result = await forward_messages(
             client,
-            target_chat_id=source.category.id,
+            target_chat_id=source.category_id,
             source_chat_id=message.chat_id,
             message_ids=[message.id],
             disable_notification=disable_notification,
@@ -251,7 +250,7 @@ async def new_one_message(client, message, source: Source, disable_notification:
 
     is_media = is_media_message_with_caption(operation=NEW, message=message)
 
-    cleanup_message(message=message, source=source)
+    await cleanup_message(message=message, source=source)
 
     if not (msg_text(message) or is_media):
         raise MessageCleanedFullyError(operation=NEW, message=message)
@@ -259,11 +258,11 @@ async def new_one_message(client, message, source: Source, disable_notification:
     await add_header(client, source=source, message=message)
     cut_long_message(message=message)
 
-    reply_to_id = get_reply_to(message)
+    reply_to_id = await get_reply_to(message)
 
     return await copy_message(
         client,
-        target_chat_id=source.category.id,
+        target_chat_id=source.category_id,
         message=message,
         reply_to=reply_to_id,
         disable_notification=disable_notification,
@@ -282,7 +281,7 @@ async def new_media_group_messages(
     if not source.is_rewrite:
         return await forward_messages(
             client,
-            target_chat_id=source.category.id,
+            target_chat_id=source.category_id,
             source_chat_id=messages[0].chat_id,
             message_ids=[m.id for m in messages],
             disable_notification=disable_notification,
@@ -292,7 +291,7 @@ async def new_media_group_messages(
     for msg in messages:
         if msg_text(msg):
             media_has_caption = True
-            cleanup_message(message=msg, source=source)
+            await cleanup_message(message=msg, source=source)
             await add_header(client, source=source, message=msg)
             cut_long_message(message=msg)
 
@@ -301,7 +300,7 @@ async def new_media_group_messages(
 
     return await send_album_with_entities(
         client,
-        target_chat_id=source.category.id,
+        target_chat_id=source.category_id,
         messages=messages,
         disable_notification=disable_notification,
     )

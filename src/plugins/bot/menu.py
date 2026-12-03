@@ -1,5 +1,5 @@
 from plugins.bot.buttons import ButtonAdder
-from plugins.bot.validators import is_admin
+from plugins.bot.middlewares.admin import _is_admin_cached
 from utils.menu import MenuAbstract
 
 
@@ -29,8 +29,8 @@ class Menu(MenuAbstract):
         """Совместимость: handler'ы читают menu.user.id. Lazy-объект с одним полем."""
         return _UserRef(self.user_id)
 
-    def is_admin_user(self):
-        return is_admin(self.user_id)
+    async def is_admin_user(self) -> bool:
+        return await _is_admin_cached(self.user_id)
 
 
 class _UserRef:

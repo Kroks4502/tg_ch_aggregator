@@ -1,6 +1,7 @@
 from aiogram import Bot
-from peewee import DoesNotExist
+from sqlalchemy import select
 
+from db import AsyncSessionLocal
 from models import MessageHistory
 from plugins.bot import router
 from plugins.bot.menu import Menu
@@ -19,12 +20,15 @@ async def get_category_message(
     category_id = menu.path.get_value("c")
     category_message_id = menu.path.get_value("m")
 
-    try:
-        history_obj: MessageHistory = MessageHistory.get(
-            category_id=category_id,
-            category_message_id=category_message_id,
+    async with AsyncSessionLocal() as session:
+        history_obj = await session.scalar(
+            select(MessageHistory).where(
+                MessageHistory.category_id == category_id,
+                MessageHistory.category_message_id == category_message_id,
+            )
         )
-    except DoesNotExist:
+
+    if not history_obj:
         await bot.send_message(
             chat_id=menu.user.id,
             text=MESSAGE_NOT_EXISTS,
@@ -32,12 +36,15 @@ async def get_category_message(
         return
 
     if history_obj.category_media_group_id:
-        message_ids = list(
-            _get_media_group_message_ids(
-                category_id=category_id,
-                category_media_group_id=history_obj.category_media_group_id,
-            )
-        )
+        async with AsyncSessionLocal() as session:
+            message_ids = (
+                await session.scalars(
+                    select(MessageHistory.category_message_id).where(
+                        MessageHistory.category_id == category_id,
+                        MessageHistory.category_media_group_id == history_obj.category_media_group_id,
+                    )
+                )
+            ).all()
     else:
         message_ids = [category_message_id]
 
@@ -45,14 +52,4 @@ async def get_category_message(
         chat_id=menu.user.id,
         from_chat_id=category_id,
         message_ids=message_ids,
-    )
-
-
-def _get_media_group_message_ids(category_id: int, category_media_group_id: str):
-    return (
-        i.category_message_id
-        for i in MessageHistory.select(MessageHistory.category_message_id).where(
-            (MessageHistory.category_id == category_id)
-            & (MessageHistory.category_media_group_id == category_media_group_id)
-        )
     )

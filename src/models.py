@@ -1,145 +1,121 @@
 from datetime import datetime
 
-from peewee import (
-    BigAutoField,
-    BigIntegerField,
-    BooleanField,
-    CharField,
-    DateTimeField,
-    ForeignKeyField,
-    Model,
-    SmallIntegerField,
-)
-from playhouse.postgres_ext import BinaryJSONField, JSONField
-
-from common.db_json_fields import DBJsonFieldEncoder
-from db import psql_db
-from filter_types import FilterType
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, String
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
-class BaseModel(Model):
-    class Meta:
-        database = psql_db
+class Base(DeclarativeBase):
+    pass
 
 
-class GlobalSettings(BaseModel):
-    key = CharField(primary_key=True, unique=True)
-    value = JSONField()
+class GlobalSettings(Base):
+    __tablename__ = "global_settings"
 
-    class Meta:
-        primary_key = False
-        table_name = "global_settings"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB)
 
 
-class User(BaseModel):
-    id = BigIntegerField(primary_key=True)
-    username = CharField()
-    is_admin = BooleanField(default=False)
-    added_at = DateTimeField(default=datetime.now)
-    last_interaction_at = DateTimeField(default=datetime.now)
+class User(Base):
+    __tablename__ = "user"
 
-    def __str__(self):
-        return str(self.username)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    username: Mapped[str] = mapped_column(String)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    last_interaction_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
-
-class Category(BaseModel):
-    id = BigIntegerField(primary_key=True)
-    title = CharField()
+    def __str__(self) -> str:
+        return self.username
 
 
-class Source(BaseModel):
-    id = BigIntegerField(primary_key=True)
-    title = CharField()
-    title_alias = CharField()
-    category = ForeignKeyField(Category, backref="sources", on_delete="CASCADE")
+class Category(Base):
+    __tablename__ = "category"
 
-    # Список регулярных выражений для очистки сообщений и их перепечатывания
-    cleanup_list = JSONField(default=[])
-
-    # Формировать новое сообщение (True) или пересылать сообщение (False)
-    is_rewrite = BooleanField(default=True)
-
-    is_deleted = BooleanField(default=False)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
 
 
-class Filter(BaseModel):
-    pattern = CharField()
-    type = SmallIntegerField(choices=[(filter_type.name, filter_type.value) for filter_type in FilterType])
-    source = ForeignKeyField(Source, null=True, backref="filters", on_delete="CASCADE")
+class Source(Base):
+    __tablename__ = "source"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    title_alias: Mapped[str | None] = mapped_column(String, nullable=True)
+    category_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("category.id", ondelete="CASCADE"))
+    cleanup_list: Mapped[list] = mapped_column(JSONB, default=list)
+    is_rewrite: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    category: Mapped["Category"] = relationship()
 
 
-class AlertRule(BaseModel):
-    user = ForeignKeyField(User, backref="alerts", on_delete="CASCADE", index=True)
-    category = ForeignKeyField(
-        Category,
-        backref="alerts",
-        on_delete="CASCADE",
-        index=True,
-        null=True,
-    )
-    type = CharField(max_length=32)  # counter | regex
-    config = BinaryJSONField(dumps=DBJsonFieldEncoder.json_dumper)
+class Filter(Base):
+    __tablename__ = "filter"
 
-    class Meta:
-        table_name = "alert_rule"
-
-
-class AlertHistory(BaseModel):
-    category = ForeignKeyField(
-        Category,
-        backref="alerts_history",
-        on_delete="CASCADE",
-        index=True,
-        null=True,
-    )
-    fired_at = DateTimeField(default=datetime.now)
-    data = BinaryJSONField(dumps=DBJsonFieldEncoder.json_dumper)
-    alert_rule = ForeignKeyField(
-        AlertRule,
-        backref="history",
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pattern: Mapped[str] = mapped_column(String)
+    type: Mapped[int] = mapped_column(SmallInteger)
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("source.id", ondelete="CASCADE"), nullable=True
     )
 
-    class Meta:
-        table_name = "alert_history"
 
+class AlertRule(Base):
+    __tablename__ = "alert_rule"
 
-class MessageHistory(BaseModel):
-    id = BigAutoField(primary_key=True)
-
-    source = ForeignKeyField(Source, backref="history", on_delete="CASCADE")
-    source_message_id = BigIntegerField()
-    source_media_group_id = CharField(default=None, null=True)
-    source_forward_from_chat_id = BigIntegerField(default=None, null=True)
-    source_forward_from_message_id = BigIntegerField(default=None, null=True)
-
-    category = ForeignKeyField(
-        Category,
-        backref="history",
-        on_delete="CASCADE",
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    category_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("category.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    category_message_id = BigIntegerField(default=None, null=True)
-    category_media_group_id = CharField(default=None, null=True)
-    category_message_rewritten = BooleanField(default=None, null=True)
+    type: Mapped[str] = mapped_column(String(32))
+    config: Mapped[dict] = mapped_column(JSONB)
 
-    repeat_history = ForeignKeyField(
-        "self",
-        on_delete="SET NULL",
-        null=True,
-        default=None,
+
+class AlertHistory(Base):
+    __tablename__ = "alert_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    category_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("category.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    filter = ForeignKeyField(
-        Filter,
-        backref="history",
-        on_delete="SET NULL",
-        null=True,
-        default=None,
+    fired_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    data: Mapped[dict] = mapped_column(JSONB)
+    alert_rule_id: Mapped[int] = mapped_column(Integer, ForeignKey("alert_rule.id"))
+
+    alert_rule: Mapped["AlertRule"] = relationship()
+
+
+class MessageHistory(Base):
+    __tablename__ = "message_history"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+
+    source_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("source.id", ondelete="CASCADE"))
+    source_message_id: Mapped[int] = mapped_column(BigInteger)
+    source_media_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_forward_from_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source_forward_from_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    category_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("category.id", ondelete="CASCADE"))
+    category_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    category_media_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    category_message_rewritten: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+    repeat_history_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("message_history.id", ondelete="SET NULL"), nullable=True
+    )
+    filter_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("filter.id", ondelete="SET NULL"), nullable=True
     )
 
-    created_at = DateTimeField(default=datetime.now)
-    edited_at = DateTimeField(default=None, null=True)
-    deleted_at = DateTimeField(default=None, null=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    data = BinaryJSONField()
+    data: Mapped[dict] = mapped_column(JSONB)
 
-    class Meta:
-        table_name = "message_history"
+    source: Mapped["Source"] = relationship()
+    category: Mapped["Category"] = relationship()
+    filter: Mapped["Filter"] = relationship()

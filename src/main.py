@@ -3,13 +3,13 @@ import logging
 import signal
 import sys
 
-import db
 from clients import aiogram_bot, dispatcher, telethon_user_client
 from common.notifier_registry import (
     set_admin_notifier,
     set_alert_notifier,
     set_user_error_notifier,
 )
+from db import get_engine
 from scheduler.run import run_scheduler, stop_scheduler
 from settings import IS_ONLY_BOT, check_required_env_vars, configure_logging
 
@@ -37,9 +37,6 @@ def main():
 async def startup():
     signal.signal(signal.SIGTERM, shutdown_handler)
     signal.signal(signal.SIGINT, shutdown_handler)
-
-    db.connect()
-    db.patch_psycopg2()
 
     register_notifiers()
     # Импортирует все handler-модули — декораторы @router.page/.wait_input/.command
@@ -134,9 +131,9 @@ def shutdown_handler(signum, _frame):
     asyncio.run(aiogram_bot.session.close())
     logger.info("Aiogram dispatcher stopped")
 
-    logger.debug("Closing database connection...")
-    db.close_connection()
-    logger.info("Database connection closed")
+    logger.debug("Disposing database engine...")
+    asyncio.run(get_engine().dispose())
+    logger.info("Database engine disposed")
 
     logger.info("Application stopped")
     sys.exit(0)

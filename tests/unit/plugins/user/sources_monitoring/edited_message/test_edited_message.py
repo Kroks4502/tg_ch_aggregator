@@ -30,7 +30,7 @@ async def test_edited_message(
 
     caplog.set_level(logging.DEBUG)
 
-    mock_get_history_obj = setup_get_history_obj(mocker)
+    mock_session = setup_get_history_obj(mocker)
     setup_source(mocker)
     setup_filtered(mocker, return_value=None)
 
@@ -58,12 +58,10 @@ async def test_edited_message(
     ###
 
     mock_edit.assert_called_once()
-    mock_get_history_obj.assert_called_once_with(
-        source_id=message.chat_id, source_message_id=message.id
-    )
-    mock_history_obj = mock_get_history_obj.return_value
+    mock_session.scalar.assert_called_once()
+    mock_history_obj = mock_session.scalar.return_value
     assert mock_history_obj.edited_at == message.edit_date
-    mock_history_obj.save.assert_called_once()
+    mock_session.add.assert_called_once_with(mock_history_obj)
 
     assert "Источник 0 изменил сообщение 0 → обновлено в категории" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)

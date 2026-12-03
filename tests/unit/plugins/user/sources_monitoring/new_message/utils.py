@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from pytest_mock import MockerFixture
 
@@ -22,6 +22,8 @@ ALL = [
     setup_json_loads,
 ]
 
+_mock_session = None
+
 
 def default_new_message_log_asserts(caplog) -> None:
     default_log_asserts(caplog=caplog, operation=Operation.NEW)
@@ -44,16 +46,29 @@ def setup_filtered(mocker: MockerFixture, return_value=...) -> MagicMock:
 
 
 def setup_source(mocker: MockerFixture, return_value=...) -> MagicMock:
-    mock = mocker.patch("plugins.user.sources_monitoring.new_message.Source")
-    set_return_value(mock, return_value)
-    return mock
+    global _mock_session
+    mock_source = MagicMock() if return_value is ... else return_value
 
+    _mock_session = AsyncMock()
+    _mock_session.get = AsyncMock(return_value=mock_source)
+    _mock_session.add = Mock()
+    _mock_session.commit = AsyncMock()
+    _mock_session.scalar = AsyncMock(return_value=None)
 
-def setup_history_save(mocker: MockerFixture) -> MagicMock:
-    return mocker.patch(
-        "plugins.user.sources_monitoring.new_message.MessageHistory.save",
-        autospec=True,
+    mock_ctx = MagicMock()
+    mock_ctx.__aenter__ = AsyncMock(return_value=_mock_session)
+    mock_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    mocker.patch(
+        "plugins.user.sources_monitoring.new_message.AsyncSessionLocal",
+        return_value=mock_ctx,
     )
+    return mock_source
+
+
+def setup_history_save(mocker: MockerFixture) -> Mock:
+    # _mock_session должен быть уже создан в setup_source
+    return _mock_session.add
 
 
 def setup_check_regex_alert(mocker: MockerFixture) -> MagicMock:

@@ -84,6 +84,6 @@ async def startup_job():
     )
 
     logger.debug("Adding all evaluation counter rule job...")
-    add_all_evaluation_counter_rule_job()
+    await add_all_evaluation_counter_rule_job()
 
     logger.debug("Startup job completed")

@@ -2,6 +2,7 @@ import logging
 import re
 from typing import Iterable
 
+from sqlalchemy import or_, select
 from telethon.tl.types import (
     MessageEntityBankCard,
     MessageEntityBlockquote,
@@ -25,10 +26,10 @@ from telethon.tl.types import (
     MessageEntityUrl,
 )
 
+from db import AsyncSessionLocal
 from filter_types import FilterMessageType, FilterType
 from models import Filter
 
-# Маппинг: имя FilterEntityType → Telethon-класс сущности
 _ENTITY_TYPE_MAP: dict[str, type] = {
     "MENTION": MessageEntityMention,
     "HASHTAG": MessageEntityHashtag,
@@ -54,26 +55,33 @@ _ENTITY_TYPE_MAP: dict[str, type] = {
 
 
 def _get_msg_text(message) -> str | None:
-    """Текст или подпись сообщения (Telethon хранит в одном поле message.text)."""
     return message.text or None
 
 
 def _get_msg_type_attr(message, attr_name: str):
-    """
-    Получить атрибут сообщения для проверки FilterMessageType.
-    Обрабатывает специальный случай CAPTION (в Telethon нет отдельного caption).
-    """
     if attr_name == "caption":
-        # CAPTION в Telethon: text присутствует И это медиа-сообщение
         return message.text if message.media is not None else None
     return getattr(message, attr_name, None)
 
 
 class FilterInspector:
-    def __init__(self, message, source_id: int):
+    def __init__(self, message, source_id: int, filters: list[Filter]):
         self._message = message
         self._text = _get_msg_text(message)
         self._source_id = source_id
+        self._filters = filters
+
+    @classmethod
+    async def create(cls, message, source_id: int) -> "FilterInspector":
+        async with AsyncSessionLocal() as session:
+            filters = (
+                await session.scalars(
+                    select(Filter).where(
+                        or_(Filter.source_id == source_id, Filter.source_id.is_(None))
+                    )
+                )
+            ).all()
+        return cls(message, source_id, list(filters))
 
     def check_message_type(self) -> Filter | None:
         for filter_obj in self._get_filters(FilterType.MESSAGE_TYPE):
@@ -141,9 +149,7 @@ class FilterInspector:
         return  # noqa: R502
 
     def _get_filters(self, f_type: FilterType) -> Iterable[Filter]:
-        return Filter.select().where(
-            (Filter.type == f_type.value) & ((Filter.source == self._source_id) | (Filter.source.is_null()))
-        )
+        return [f for f in self._filters if f.type == f_type.value]
 
     @staticmethod
     def _search(pattern: str, string: str):

@@ -2,9 +2,11 @@ import datetime as dt
 import logging
 import types as builtin_types
 
+from sqlalchemy import select
 from telethon import errors as telethon_errors
 from telethon.events import MessageDeleted
 
+from db import AsyncSessionLocal
 from models import MessageHistory
 from plugins.user.exceptions import (
     MessageBadRequestError,
@@ -58,47 +60,52 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
     )
     dump_message(message=minimal_msg, operation=DELETE)
 
-    history_obj: MessageHistory = MessageHistory.get_or_none(
-        source_id=chat_id,
-        source_message_id=msg_id,
-    )
-
     exc = None
     history_data = {}
-    try:
-        if not history_obj:
-            raise MessageNotFoundOnHistoryError(operation=DELETE, message=minimal_msg)
 
-        history_obj.deleted_at = dt.datetime.now()
-        history_data = dict(source={"id": msg_id, "chat_id": chat_id})
-
-        if not history_obj.category_message_id:
-            raise MessageNotOnCategoryError(operation=DELETE, message=minimal_msg)
-
-        await client.delete_messages(
-            entity=history_obj.category.id,
-            message_ids=history_obj.category_message_id,
+    async with AsyncSessionLocal() as session:
+        history_obj = await session.scalar(
+            select(MessageHistory).where(
+                MessageHistory.source_id == chat_id,
+                MessageHistory.source_message_id == msg_id,
+            )
         )
 
-        history_obj.category_message_id = None
+        try:
+            if not history_obj:
+                raise MessageNotFoundOnHistoryError(operation=DELETE, message=minimal_msg)
 
-        log.info(
-            "Источник %s удалил сообщение %s → удалено из категории",
-            chat_id,
-            msg_id,
-        )
-    except MessageBaseError as e:
-        exc = e
-    except telethon_errors.BadRequestError as error:
-        exc = MessageBadRequestError(operation=DELETE, message=minimal_msg, error=error)
-    except Exception as error:
-        exc = MessageUnknownError(operation=DELETE, message=minimal_msg, error=error)
-    finally:
-        if history_obj:
-            if exc:
-                history_data["exception"] = exc.to_dict()
-                history_obj.data["last_message_with_error"] = history_data
-            else:
-                history_obj.data["last_message_without_error"] = history_data
+            history_obj.deleted_at = dt.datetime.now()
+            history_data = dict(source={"id": msg_id, "chat_id": chat_id})
 
-            history_obj.save()
+            if not history_obj.category_message_id:
+                raise MessageNotOnCategoryError(operation=DELETE, message=minimal_msg)
+
+            await client.delete_messages(
+                entity=history_obj.category_id,
+                message_ids=history_obj.category_message_id,
+            )
+
+            history_obj.category_message_id = None
+
+            log.info(
+                "Источник %s удалил сообщение %s → удалено из категории",
+                chat_id,
+                msg_id,
+            )
+        except MessageBaseError as e:
+            exc = e
+        except telethon_errors.BadRequestError as error:
+            exc = MessageBadRequestError(operation=DELETE, message=minimal_msg, error=error)
+        except Exception as error:
+            exc = MessageUnknownError(operation=DELETE, message=minimal_msg, error=error)
+        finally:
+            if history_obj:
+                if exc:
+                    history_data["exception"] = exc.to_dict()
+                    history_obj.data["last_message_with_error"] = history_data
+                else:
+                    history_obj.data["last_message_without_error"] = history_data
+
+                session.add(history_obj)
+                await session.commit()

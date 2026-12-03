@@ -1,3 +1,6 @@
+from sqlalchemy import func, select
+
+from db import AsyncSessionLocal
 from models import AlertHistory, AlertRule
 from plugins.bot import router
 from plugins.bot.constants.settings import FORMAT_TIMESTAMP
@@ -18,12 +21,19 @@ from plugins.bot.menu import Menu
 )
 async def list_alerts(menu: Menu):
     rule_id = menu.path.get_value("r")
-    rule_obj: AlertRule = AlertRule.get(rule_id)
 
-    query = AlertHistory.select().where(AlertHistory.alert_rule_id == rule_id).order_by(AlertHistory.fired_at.desc())
+    async with AsyncSessionLocal() as session:
+        rule_obj = await session.get(AlertRule, rule_id)
+        base = (
+            select(AlertHistory)
+            .where(AlertHistory.alert_rule_id == rule_id)
+            .order_by(AlertHistory.fired_at.desc())
+        )
+        total = await session.scalar(select(func.count()).select_from(base.subquery()))
+        pagination = menu.set_pagination(total_items=total, size=5)
+        rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()
 
-    pagination = menu.set_pagination(total_items=query.count(), size=5)
-    for i in query.paginate(pagination.page, pagination.size):
+    for i in rows:
         menu.add_row_button(
             text=i.fired_at.strftime(FORMAT_TIMESTAMP),
             path=str(i.id),

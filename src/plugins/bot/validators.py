@@ -1,7 +1,9 @@
 import re
 
+from sqlalchemy import func, select
 from telethon.tl.types import Channel
 
+from db import AsyncSessionLocal
 from models import User
 from plugins.bot.constants.text import (
     ERROR_INVALID_LENGTH,
@@ -12,8 +14,12 @@ from plugins.bot.constants.text import (
 )
 
 
-def is_admin(user_id: int) -> bool:
-    return User.select().where((User.id == user_id) & (User.is_admin == True)).exists()
+async def is_admin(user_id: int) -> bool:
+    async with AsyncSessionLocal() as session:
+        result = await session.scalar(
+            select(func.count()).select_from(User).where(User.id == user_id, User.is_admin.is_(True))
+        )
+        return bool(result)
 
 
 def is_text(message) -> None:
