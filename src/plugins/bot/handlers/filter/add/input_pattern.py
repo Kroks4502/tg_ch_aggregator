@@ -1,5 +1,6 @@
 from aiogram.types import Message
 
+from db import AsyncSessionLocal
 from models import Filter
 from plugins.bot import router, validators
 from plugins.bot.handlers.filter.common.constants import SUCCESS_FILTER_PATTERN_ADD_TEXT
@@ -22,11 +23,11 @@ async def add_filter_with_entered_pattern(
     filter_type_id = menu.path.get_value("ft")
     source_id = menu.path.get_value("s")
 
-    filter_obj = Filter.create(
-        pattern=pattern,
-        type=filter_type_id,
-        source_id=source_id,
-    )
+    async with AsyncSessionLocal() as session:
+        filter_obj = Filter(pattern=pattern, type=filter_type_id, source_id=source_id)
+        session.add(filter_obj)
+        await session.commit()
+        await session.refresh(filter_obj)
 
     return await get_filter_menu_success_text(
         filter_obj=filter_obj,

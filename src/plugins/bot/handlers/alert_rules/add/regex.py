@@ -1,5 +1,6 @@
 from aiogram.types import Message
 
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router, validators
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -23,12 +24,16 @@ async def add_regex_alert_rule_waiting_input(
     validators.is_valid_pattern(pattern)
 
     category_id = menu.path.get_value("c")
-    rule_obj = AlertRule.create(
-        user_id=message.from_user.id,
-        category_id=category_id,
-        type="regex",
-        config=dict(regex=pattern),
-    )
+    async with AsyncSessionLocal() as session:
+        rule_obj = AlertRule(
+            user_id=message.from_user.id,
+            category_id=category_id,
+            type="regex",
+            config=dict(regex=pattern),
+        )
+        session.add(rule_obj)
+        await session.commit()
+        await session.refresh(rule_obj)
 
     return await get_alert_rule_menu_success_text(
         title=NEW_ALERT_RULE_TITLE,

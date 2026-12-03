@@ -3,13 +3,19 @@ from typing import Any, Awaitable, Callable
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
 from async_lru import alru_cache
+from sqlalchemy import func, select
 
+from db import AsyncSessionLocal
 from models import User
 
 
 @alru_cache(maxsize=512, ttl=60)
 async def _is_admin_cached(user_id: int) -> bool:
-    return User.select().where((User.id == user_id) & (User.is_admin == True)).exists()
+    async with AsyncSessionLocal() as session:
+        result = await session.scalar(
+            select(func.count()).select_from(User).where(User.id == user_id, User.is_admin.is_(True))
+        )
+        return bool(result)
 
 
 class AdminOnlyMiddleware(BaseMiddleware):

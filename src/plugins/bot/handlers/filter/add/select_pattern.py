@@ -1,3 +1,6 @@
+from sqlalchemy import or_, select
+
+from db import AsyncSessionLocal
 from filter_types import (
     FILTER_ENTITY_TYPES_BY_ID,
     FILTER_MESSAGE_TYPES_BY_ID,
@@ -24,14 +27,15 @@ async def add_filter_with_selected_pattern(menu: Menu):
     filter_type_id = menu.path.get_value("ft")
     source_id = menu.path.get_value("s")
 
-    query_used_patterns = Filter.select(Filter.pattern).group_by(Filter.pattern)
-    where = Filter.type == filter_type_id
-    if source_id:
-        query_used_patterns = query_used_patterns.where(
-            where & ((Filter.source_id == source_id) | (Filter.source_id.is_null()))
-        )
-    else:
-        query_used_patterns = query_used_patterns.where(where & (Filter.source_id.is_null()))
+    async with AsyncSessionLocal() as session:
+        base = select(Filter.pattern).where(Filter.type == filter_type_id)
+        if source_id:
+            base = base.where(
+                or_(Filter.source_id == source_id, Filter.source_id.is_(None))
+            )
+        else:
+            base = base.where(Filter.source_id.is_(None))
+        used_patterns = set((await session.scalars(base)).all())
 
     if filter_type_id == FilterType.ENTITY_TYPE.value:
         filter_enum = FILTER_ENTITY_TYPES_BY_ID
@@ -42,7 +46,7 @@ async def add_filter_with_selected_pattern(menu: Menu):
         [
             ButtonData(name, value)
             for value, name in filter_enum.items()
-            if name not in {i.pattern for i in query_used_patterns}
+            if name not in used_patterns
         ]
     )
 
@@ -66,11 +70,11 @@ async def filter_pattern_selection(menu: Menu):
     else:
         pattern = FILTER_MESSAGE_TYPES_BY_ID.get(filter_value)
 
-    filter_obj = Filter.create(
-        pattern=pattern,
-        type=filter_type_id,
-        source_id=source_id,
-    )
+    async with AsyncSessionLocal() as session:
+        filter_obj = Filter(pattern=pattern, type=filter_type_id, source_id=source_id)
+        session.add(filter_obj)
+        await session.commit()
+        await session.refresh(filter_obj)
 
     return await get_filter_menu_success_text(
         filter_obj=filter_obj,

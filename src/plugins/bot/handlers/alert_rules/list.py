@@ -1,4 +1,7 @@
+from sqlalchemy import func, select
+
 from alerts.common import get_alert_rule_title
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -14,19 +17,25 @@ from utils.menu import ButtonData
 async def list_alerts_rules(menu: Menu):
     category_id = menu.path.get_value("c")
 
-    if menu.is_admin_user():
+    if await menu.is_admin_user():
         menu.add_button.add()
 
-    query = AlertRule.select().where((AlertRule.user_id == menu.user.id) & (AlertRule.category_id == category_id))
+    async with AsyncSessionLocal() as session:
+        base = select(AlertRule).where(
+            AlertRule.user_id == menu.user.id,
+            AlertRule.category_id == category_id,
+        )
+        total = await session.scalar(select(func.count()).select_from(base.subquery()))
+        pagination = menu.set_pagination(total_items=total)
+        rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()
 
-    pagination = menu.set_pagination(total_items=query.count())
     menu.add_rows_from_data(
         data=[
             ButtonData(
                 title=get_alert_rule_title(alert_rule=i),
                 path=i.id,
             )
-            for i in query.paginate(pagination.page, pagination.size)
+            for i in rows
         ],
     )
 

@@ -1,3 +1,6 @@
+from sqlalchemy import select
+
+from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router
 from plugins.bot.handlers.source.common.constants import (
@@ -14,10 +17,11 @@ from plugins.bot.menu import Menu
 @router.page(path=r"/s/-\d+/:delete/")
 async def source_deletion_confirmation(menu: Menu):
     source_id = menu.path.get_value("s")
-    source_obj: Source = Source.get(
-        id=source_id,
-        is_deleted=False,
-    )
+
+    async with AsyncSessionLocal() as session:
+        source_obj = await session.scalar(
+            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
+        )
 
     menu.add_button.confirmation_delete()
 
@@ -34,9 +38,13 @@ async def source_deletion_confirmation(menu: Menu):
 @router.page(path=r"/s/-\d+/:delete/:y/", back_step=3, send_to_admins=True)
 async def delete_source(menu: Menu):
     source_id = menu.path.get_value("s")
-    source_obj: Source = Source.get(id=source_id, is_deleted=False)
 
-    source_obj.is_deleted = True
-    source_obj.save()
+    async with AsyncSessionLocal() as session:
+        source_obj = await session.scalar(
+            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
+        )
+        source_obj.is_deleted = True
+        session.add(source_obj)
+        await session.commit()
 
     return await get_source_menu_success_text(source_id=source_id, action="удален")

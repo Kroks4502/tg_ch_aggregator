@@ -3,13 +3,13 @@ name = "tg-ch-aggregator"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "peewee==3.19.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.30",
+    "greenlet>=3.0",
     "aiogram>=3.13,<4",
     "APScheduler==3.11.3",
     "async-lru==2.4.0",
-    "psycopg2-binary==2.9.13",
     "yoyo-migrations==9.0.0",
-    "gevent==26.9.0",
     "telethon>=1.36,<2",
 ]
 
@@ -47,7 +47,7 @@ select = [
 ]
 ignore = [
     "E203",  # whitespace before ':' (black-compatible)
-    "E712",  # comparison to True/False (peewee query idiom)
+    "E712",  # comparison to True/False
 ]
 
 [tool.ruff.format]

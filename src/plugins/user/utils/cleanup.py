@@ -1,6 +1,9 @@
 import itertools
 import re
 
+from sqlalchemy import select
+
+from db import AsyncSessionLocal
 from models import GlobalSettings, Source
 from plugins.user.utils.telethon_helpers import msg_entities, msg_text, set_msg_text
 from plugins.user.utils.text_length import tg_len
@@ -9,16 +12,16 @@ TEXT_SEPARATOR = "\n\n"
 STRIP_CHARS = " \n"
 
 
-def cleanup_message(message, source: Source) -> None:
+async def cleanup_message(message, source: Source) -> None:
     """
     Очистить текст/подпись сообщения от спам-паттернов.
 
     Telethon: text и caption хранятся в message.message (нет отдельного caption).
     Мутирует message.message и message.entities на месте.
     """
-    global_cleanup_list = (
-        GlobalSettings.select(GlobalSettings.value).where(GlobalSettings.key == "cleanup_list").get().value
-    )
+    async with AsyncSessionLocal() as session:
+        gs = await session.scalar(select(GlobalSettings).where(GlobalSettings.key == "cleanup_list"))
+    global_cleanup_list = gs.value if gs else []
 
     for pattern in itertools.chain(global_cleanup_list, source.cleanup_list):
         text = msg_text(message)

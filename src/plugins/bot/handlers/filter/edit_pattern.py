@@ -1,5 +1,6 @@
 from aiogram.types import Message
 
+from db import AsyncSessionLocal
 from models import Filter
 from plugins.bot import router, validators
 from plugins.bot.handlers.filter.common.constants import (
@@ -21,11 +22,12 @@ async def edit_body_filter_wait_input(
     validators.is_valid_pattern(pattern_new)
 
     filter_id = menu.path.get_value("f")
-    filter_obj: Filter = Filter.get(id=filter_id)
-
-    pattern_old = filter_obj.pattern
-    filter_obj.pattern = pattern_new
-    filter_obj.save()
+    async with AsyncSessionLocal() as session:
+        filter_obj = await session.get(Filter, filter_id)
+        pattern_old = filter_obj.pattern
+        filter_obj.pattern = pattern_new
+        session.add(filter_obj)
+        await session.commit()
 
     return await get_filter_menu_success_text(
         filter_obj=filter_obj,
@@ -40,7 +42,8 @@ async def edit_body_filter_wait_input(
 )
 async def edit_body_filter(menu: Menu):
     filter_id = menu.path.get_value("f")
-    filter_obj: Filter = Filter.get(id=filter_id)
+    async with AsyncSessionLocal() as session:
+        filter_obj = await session.get(Filter, filter_id)
 
     return await get_dialog_enter_pattern_text(
         filter_type_id=menu.path.get_value("ft"),

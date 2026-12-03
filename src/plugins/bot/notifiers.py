@@ -1,9 +1,5 @@
 """
 In-process реализации notifier-контрактов поверх aiogram.Bot.
-
-На этапе 2 (Telethon + разделение процессов) эти классы заменяются на
-OutboxImpl, который пишет в `notification_outbox`-таблицу. Контракты
-(AdminNotifier / UserErrorNotifier / AlertNotifier) и DTO остаются те же.
 """
 
 import logging
@@ -11,17 +7,17 @@ import logging
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from sqlalchemy import select
 
 from clients import aiogram_bot
 from common.dto import AdminNotification, AlertNotification
 from common.menu_paths import ALERT_DETAIL_PATH
+from db import AsyncSessionLocal
 from models import User
 from plugins.bot.text_formatter import md_to_html
 
 
-def _to_aiogram_markup(
-    notification: AdminNotification,
-) -> InlineKeyboardMarkup | None:
+def _to_aiogram_markup(notification: AdminNotification) -> InlineKeyboardMarkup | None:
     if not notification.button_rows:
         return None
     return InlineKeyboardMarkup(
@@ -33,8 +29,6 @@ def _to_aiogram_markup(
 
 
 async def _send_to_one(bot: Bot, chat_id: int, **kwargs) -> None:
-    # Тексты используют внутренний Markdown-диалект — конвертируем в HTML,
-    # потому что aiogram_bot создан с parse_mode=HTML (см. clients.py).
     if "text" in kwargs:
         kwargs["text"] = md_to_html(kwargs["text"])
     try:
@@ -46,36 +40,34 @@ async def _send_to_one(bot: Bot, chat_id: int, **kwargs) -> None:
 class _InProcessAdminNotifier:
     async def notify(self, notification: AdminNotification) -> None:
         markup = _to_aiogram_markup(notification)
-        admins = User.select(User.id).where((User.is_admin == True) & (User.id != notification.except_user_id))
-        for admin in admins:
-            await _send_to_one(
-                aiogram_bot,
-                admin.id,
-                text=notification.text,
-                reply_markup=markup,
-            )
+        async with AsyncSessionLocal() as session:
+            admins = (
+                await session.scalars(
+                    select(User.id).where(
+                        User.is_admin.is_(True),
+                        User.id != notification.except_user_id,
+                    )
+                )
+            ).all()
+        for admin_id in admins:
+            await _send_to_one(aiogram_bot, admin_id, text=notification.text, reply_markup=markup)
 
 
 class _InProcessUserErrorNotifier:
     async def report(self, text: str) -> None:
-        admins = User.select(User.id).where(User.is_admin == True)
-        for admin in admins:
-            await _send_to_one(aiogram_bot, admin.id, text=text)
+        async with AsyncSessionLocal() as session:
+            admins = (await session.scalars(select(User.id).where(User.is_admin.is_(True)))).all()
+        for admin_id in admins:
+            await _send_to_one(aiogram_bot, admin_id, text=text)
 
 
 class _InProcessAlertNotifier:
     async def alert(self, notification: AlertNotification) -> None:
-        # Импорт внутри метода — handler-модуль регистрирует @router.page
-        # декораторы при импорте, и для них нужен полностью инициализированный
-        # plugins.bot. Lazy-import избегает циклов.
         from plugins.bot.handlers.alert_rules.alert.detail import render_alert_view
         from plugins.bot.menu import Menu
 
         path = ALERT_DETAIL_PATH.format(alert_id=notification.alert_id) + "?new"
-        menu = Menu(
-            path=path,
-            user_id=notification.user_id,
-        )
+        menu = Menu(path=path, user_id=notification.user_id)
 
         try:
             text = await render_alert_view(menu, alert_id=notification.alert_id)

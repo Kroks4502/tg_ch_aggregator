@@ -31,7 +31,6 @@ async def test_filtered_message(
 
     setup_json_loads(mocker)
     mock_source = setup_source(mocker)
-    mock_source = mock_source.get()
 
     setup_repeated(mocker, None)
     filter_id = 1

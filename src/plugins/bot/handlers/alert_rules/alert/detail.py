@@ -1,4 +1,7 @@
+from sqlalchemy.orm import selectinload
+
 from common.menu_paths import ALERT_DETAIL_PATH
+from db import AsyncSessionLocal
 from models import AlertHistory
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.alert.alert_counter import (
@@ -16,7 +19,13 @@ async def render_alert_view(menu: Menu, alert_id: int | None = None) -> str:
     """
     if alert_id is None:
         alert_id = menu.path.get_value("a")
-    alert_obj: AlertHistory = AlertHistory.get(alert_id)
+
+    async with AsyncSessionLocal() as session:
+        alert_obj = await session.get(
+            AlertHistory,
+            alert_id,
+            options=[selectinload(AlertHistory.alert_rule)],
+        )
 
     firing_right_now = not bool(menu.path.get_value("r"))
     rule_type = alert_obj.alert_rule.type

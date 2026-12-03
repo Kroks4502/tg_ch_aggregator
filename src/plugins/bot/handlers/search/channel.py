@@ -5,14 +5,23 @@ from aiogram.types import (
     InlineQueryResultArticle,
     InputTextMessageContent,
 )
-from peewee import SQL
+from sqlalchemy import text
 
 from clients import dispatcher
 from common.menu_paths import CATEGORY_DETAIL_PATH, SOURCE_DETAIL_PATH
-from models import Category, Source
+from db import AsyncSessionLocal
 from plugins.bot.middlewares.admin import _is_admin_cached
 
 MAX_INLINE_ITEMS = 10
+
+_UNION_SQL = """
+    SELECT id, title, 'source' AS type
+    FROM source
+    WHERE is_deleted = FALSE
+    UNION
+    SELECT id, title, 'category' AS type
+    FROM category
+"""
 
 
 @dispatcher.inline_query()
@@ -23,21 +32,20 @@ async def search_channel(inline_query: InlineQuery):
 
     offset = int(inline_query.offset) if inline_query.offset else 0
 
-    source_query = Source.select(Source.id, Source.title, SQL("'source'").alias("type"))
-    category_query = Category.select(Category.id, Category.title, SQL("'category'").alias("type"))
+    where = ""
+    params: dict = {"limit": MAX_INLINE_ITEMS, "offset": offset}
+    if inline_query.query:
+        where = " WHERE title ILIKE :query"
+        params["query"] = f"%{inline_query.query}%"
 
-    scq = source_query | category_query
-
-    query = (
-        Source.select(scq.c.id, scq.c.title, scq.c.type)
-        .from_(scq)
-        .order_by(SQL("title"))
-        .offset(offset)
-        .limit(MAX_INLINE_ITEMS)
+    sql = text(
+        f"SELECT id, title, type FROM ({_UNION_SQL}) sub"
+        + where
+        + " ORDER BY title LIMIT :limit OFFSET :offset"
     )
 
-    if inline_query.query:
-        query = query.where(scq.c.title.contains(inline_query.query))
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(sql, params)).all()
 
     await inline_query.answer(
         [
@@ -63,7 +71,7 @@ async def search_channel(inline_query: InlineQuery):
                     ]
                 ),
             )
-            for item in query
+            for item in rows
         ],
         cache_time=1,
         next_offset=str(offset + MAX_INLINE_ITEMS),

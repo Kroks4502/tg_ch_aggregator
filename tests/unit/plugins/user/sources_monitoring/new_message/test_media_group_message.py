@@ -37,7 +37,6 @@ async def test_media_group_message(
 
     setup_json_loads(mocker)
     mock_source = setup_source(mocker)
-    mock_source = mock_source.get()
     mock_repeated = setup_repeated(mocker, None)
     mock_filtered = setup_filtered(mocker, None)
     setup_check_regex_alert(mocker)

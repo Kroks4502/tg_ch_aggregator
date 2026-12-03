@@ -1,11 +1,13 @@
 import logging
 
+from sqlalchemy import select
 from telethon.errors import ChannelPrivateError
 
 from clients import telethon_user_client
 from common.dto import AdminNotification, Button, ButtonRow
 from common.menu_paths import CATEGORY_DETAIL_PATH, SOURCE_DETAIL_PATH
 from common.notifier_registry import get_admin_notifier
+from db import AsyncSessionLocal
 from models import Category, Source
 from settings import USER_BOT_NAME
 
@@ -22,13 +24,13 @@ ERROR_NOT_FOUND_SOURCE = f"Источник {ERROR_NOT_FOUND_CHANNEL}"
 async def update_channels_info_job():
     logger.debug("Starting job...")
 
-    # dialog.id возвращает marked peer ID (-100xxx для каналов)
     user_client_chats = {dialog.id: dialog.entity async for dialog in telethon_user_client.iter_dialogs()}
 
-    for db_obj in (
-        *Source.select().where(Source.is_deleted == False),
-        *Category.select(),
-    ):
+    async with AsyncSessionLocal() as session:
+        sources = (await session.scalars(select(Source).where(Source.is_deleted.is_(False)))).all()
+        categories = (await session.scalars(select(Category))).all()
+
+    for db_obj in (*sources, *categories):
         logger.debug("Updating info about %s...", db_obj.id)
         tg_entity = user_client_chats.get(db_obj.id)
 
@@ -36,11 +38,7 @@ async def update_channels_info_job():
             try:
                 tg_entity = await telethon_user_client.get_entity(db_obj.id)
             except ChannelPrivateError as e:
-                logger.warning(
-                    "Не удалось получить информацию о канале %s: %s",
-                    db_obj.id,
-                    e,
-                )
+                logger.warning("Не удалось получить информацию о канале %s: %s", db_obj.id, e)
                 tg_entity = None
             except Exception as e:
                 logger.warning("get_entity(%s): %s", db_obj.id, e)
@@ -52,8 +50,13 @@ async def update_channels_info_job():
 
         title = getattr(tg_entity, "title", None)
         if title and title != db_obj.title:
-            db_obj.title = title
-            db_obj.save()
+            async with AsyncSessionLocal() as session:
+                model_cls = type(db_obj)
+                obj = await session.get(model_cls, db_obj.id)
+                if obj:
+                    obj.title = title
+                    session.add(obj)
+                    await session.commit()
             logger.info("Title for %s updated to %r", db_obj.id, title)
 
     logger.debug("Job completed")
@@ -62,17 +65,11 @@ async def update_channels_info_job():
 async def send_not_found_chat_message_to_admins(db_obj: Source | Category):
     logger.debug("Sending message to admins about not found chat %s...", db_obj.id)
     if isinstance(db_obj, Source):
-        text = ERROR_NOT_FOUND_SOURCE.format(
-            channel_title=db_obj.title,
-            channel_id=db_obj.id,
-        )
+        text = ERROR_NOT_FOUND_SOURCE.format(channel_title=db_obj.title, channel_id=db_obj.id)
         button_text = GO_TO_SOURCE
         callback_data = SOURCE_DETAIL_PATH.format(source_id=db_obj.id) + "?new"
     else:
-        text = ERROR_NOT_FOUND_CATEGORY.format(
-            channel_title=db_obj.title,
-            channel_id=db_obj.id,
-        )
+        text = ERROR_NOT_FOUND_CATEGORY.format(channel_title=db_obj.title, channel_id=db_obj.id)
         button_text = GO_TO_CATEGORY
         callback_data = CATEGORY_DETAIL_PATH.format(category_id=db_obj.id) + "?new"
 
