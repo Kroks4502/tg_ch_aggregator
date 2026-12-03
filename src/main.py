@@ -13,6 +13,8 @@ from db import get_engine
 from scheduler.run import run_scheduler, stop_scheduler
 from settings import IS_ONLY_BOT, check_required_env_vars, configure_logging
 
+_shutdown_requested = False
+
 logger = logging.getLogger(__name__)
 
 
@@ -119,7 +121,24 @@ def _load_bot_handlers():
 
 
 def shutdown_handler(signum, _frame):
+    """
+    Планирует graceful shutdown через event loop.
+    asyncio.run() здесь нельзя — loop уже запущен, будет RuntimeError.
+    """
     logger.debug("Received signal %s", signum)
+    global _shutdown_requested
+    if _shutdown_requested:
+        return
+    _shutdown_requested = True
+    try:
+        loop = asyncio.get_event_loop()
+        loop.call_soon_threadsafe(loop.create_task, _async_shutdown())
+    except RuntimeError:
+        sys.exit(1)
+
+
+async def _async_shutdown():
+    logger.debug("Starting graceful shutdown...")
 
     if not IS_ONLY_BOT:
         logger.debug("Stopping scheduler...")
@@ -127,12 +146,12 @@ def shutdown_handler(signum, _frame):
         logger.info("Scheduler stopped")
 
     logger.debug("Stopping aiogram dispatcher polling...")
-    asyncio.run(dispatcher.stop_polling())
-    asyncio.run(aiogram_bot.session.close())
+    await dispatcher.stop_polling()
+    await aiogram_bot.session.close()
     logger.info("Aiogram dispatcher stopped")
 
     logger.debug("Disposing database engine...")
-    asyncio.run(get_engine().dispose())
+    await get_engine().dispose()
     logger.info("Database engine disposed")
 
     logger.info("Application stopped")
