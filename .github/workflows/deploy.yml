@@ -100,8 +100,9 @@ jobs:
 
             while [ $elapsed -lt $timeout ]; do
               # Check if all containers are running and healthy
+              running_count=$(docker compose -f docker/docker-compose.prod.yml ps -q | wc -l)
               unhealthy_containers=$(docker compose -f docker/docker-compose.prod.yml ps --format "table {{.Names}}\t{{.Status}}" | grep -v "Up .*(healthy)" | grep -v "STATUS" | wc -l)
-              if [ $unhealthy_containers -eq 0 ]; then
+              if [ "$running_count" -gt 0 ] && [ "$unhealthy_containers" -eq 0 ]; then
                 docker compose -f docker/docker-compose.prod.yml ps --format "table {{.Names}}\t{{.Status}}"
                 echo "✅ All containers are healthy!"
                 exit 0
