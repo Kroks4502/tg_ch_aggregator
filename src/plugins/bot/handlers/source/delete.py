@@ -19,9 +19,7 @@ async def source_deletion_confirmation(menu: Menu):
     source_id = menu.path.get_value("s")
 
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     menu.add_button.confirmation_delete()
 
@@ -40,9 +38,7 @@ async def delete_source(menu: Menu):
     source_id = menu.path.get_value("s")
 
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
         source_obj.is_deleted = True
         session.add(source_obj)
         await session.commit()

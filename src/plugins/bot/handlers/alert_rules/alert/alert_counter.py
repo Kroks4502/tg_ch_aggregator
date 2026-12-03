@@ -129,10 +129,7 @@ async def get_alert_counter_messages(
     )
     if alert_obj.category_id:
         category_link = await get_channel_formatted_link(alert_obj.category_id)
-        title = (
-            FIRING_REGEX_ALERT_RULE_CATEGORY.format(category_link=category_link)
-            + f" {title.lower()}"
-        )
+        title = FIRING_REGEX_ALERT_RULE_CATEGORY.format(category_link=category_link) + f" {title.lower()}"
 
     if firing_right_now:
         menu.add_row_button_after_pagination(

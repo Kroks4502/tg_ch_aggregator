@@ -15,9 +15,7 @@ async def list_source(menu: Menu):
 
     async with AsyncSessionLocal() as session:
         filter_count_subq = (
-            select(Filter.source_id, func.count(Filter.id).label("count"))
-            .group_by(Filter.source_id)
-            .subquery()
+            select(Filter.source_id, func.count(Filter.id).label("count")).group_by(Filter.source_id).subquery()
         )
         base = (
             select(

@@ -80,7 +80,5 @@ async def message_history(menu: Menu):
         )
 
     return (
-        f"**История сообщений{start_text}**\n\n"
-        + "\n\n".join(text_items)
-        + f"\n\nВсего: **{pagination.total_items}**"
+        f"**История сообщений{start_text}**\n\n" + "\n\n".join(text_items) + f"\n\nВсего: **{pagination.total_items}**"
     )

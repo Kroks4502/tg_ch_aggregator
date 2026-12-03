@@ -25,13 +25,9 @@ async def list_filters(menu: Menu):
         if filter_type_id:
             title_common = PLURAL_COMMON_FILTER_TITLE
             if source_id:
-                base = select(Filter).where(
-                    Filter.source_id == source_id, Filter.type == filter_type_id
-                )
+                base = select(Filter).where(Filter.source_id == source_id, Filter.type == filter_type_id)
             else:
-                base = select(Filter).where(
-                    Filter.source_id.is_(None), Filter.type == filter_type_id
-                )
+                base = select(Filter).where(Filter.source_id.is_(None), Filter.type == filter_type_id)
         else:
             title_common = ALL_PLURAL_FILTER_TITLE
             base = select(Filter)
@@ -39,11 +35,7 @@ async def list_filters(menu: Menu):
         total = await session.scalar(select(func.count()).select_from(base.subquery()))
         pagination = menu.set_pagination(total_items=total)
 
-        rows = (
-            await session.scalars(
-                base.offset(pagination.offset).limit(pagination.size)
-            )
-        ).all()
+        rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()
 
     menu.add_rows_from_data(
         data=[ButtonData(i.pattern, i.id, 0) for i in rows],

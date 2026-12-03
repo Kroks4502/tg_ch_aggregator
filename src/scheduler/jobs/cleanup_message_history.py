@@ -20,9 +20,7 @@ async def cleanup_message_history_job():
     months = MESSAGE_HISTORY_RETENTION_MONTHS
     async with AsyncSessionLocal() as session:
         result = await session.execute(
-            delete(MessageHistory).where(
-                MessageHistory.created_at < text(f"NOW() - ({months} * INTERVAL '1 month')")
-            )
+            delete(MessageHistory).where(MessageHistory.created_at < text(f"NOW() - ({months} * INTERVAL '1 month')"))
         )
         deleted = result.rowcount
         await session.commit()

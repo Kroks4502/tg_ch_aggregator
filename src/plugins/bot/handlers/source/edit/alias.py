@@ -23,9 +23,7 @@ async def edit_alias_waiting_input(
 
     source_id = menu.path.get_value("s")
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     if message.text == source_obj.title:
         source_obj.title_alias = None

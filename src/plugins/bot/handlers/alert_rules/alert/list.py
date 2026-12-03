@@ -24,11 +24,7 @@ async def list_alerts(menu: Menu):
 
     async with AsyncSessionLocal() as session:
         rule_obj = await session.get(AlertRule, rule_id)
-        base = (
-            select(AlertHistory)
-            .where(AlertHistory.alert_rule_id == rule_id)
-            .order_by(AlertHistory.fired_at.desc())
-        )
+        base = select(AlertHistory).where(AlertHistory.alert_rule_id == rule_id).order_by(AlertHistory.fired_at.desc())
         total = await session.scalar(select(func.count()).select_from(base.subquery()))
         pagination = menu.set_pagination(total_items=total, size=5)
         rows = (await session.scalars(base.offset(pagination.offset).limit(pagination.size))).all()

@@ -13,9 +13,7 @@ from plugins.bot.menu import Menu
 async def edit_source(menu: Menu):
     source_id = menu.path.get_value("s")
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     menu.add_row_button("Категорию", "nc")
     menu.add_row_button("Псевдоним", "alias")

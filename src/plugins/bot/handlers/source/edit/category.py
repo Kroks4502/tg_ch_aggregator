@@ -21,9 +21,7 @@ async def edit_source_category(menu: Menu):
     source_id = menu.path.get_value("s")
 
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
         source_count_subq = (
             select(Source.category_id, func.count(Source.id).label("amount"))
@@ -64,9 +62,7 @@ async def set_source_category(menu: Menu):
     new_category_id = menu.path.get_value("nc")
 
     async with AsyncSessionLocal() as session:
-        source_obj = await session.scalar(
-            select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
-        )
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
         source_obj.category_id = new_category_id
         session.add(source_obj)
         await session.commit()
