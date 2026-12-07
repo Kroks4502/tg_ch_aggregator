@@ -36,7 +36,7 @@ async def get_channel_formatted_link(chat_id: int) -> str:
         # Для закрытых каналов получаем invite link
         try:
             full = await get_user_client()(GetFullChannelRequest(entity))
-            invite_link = getattr(full.full_chat, "invite_link", None)
+            invite_link = getattr(full.full_chat.exported_invite, "link", None)
             if invite_link:
                 return f"[{title}]({invite_link})"
         except Exception:

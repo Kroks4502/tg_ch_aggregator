@@ -57,3 +57,14 @@ async def test_filter_precedence_from_allowlist_to_entities(mocker, text, filter
     db.scalars = AsyncMock(return_value=Mock(all=Mock(return_value=rules)))
 
     assert await get_filter_id_or_none(message, source_id=1) == filter_id
+
+
+@pytest.mark.parametrize("kind", ["audio", "voice", "video", "video_note", "sticker", "gif"])
+def test_document_filter_excludes_specialized_media(kind):
+    message = SimpleNamespace(message="", media=object(), document=object())
+    rule = Filter(type=FilterType.MESSAGE_TYPE.value, pattern="DOCUMENT")
+    inspector = FilterInspector(message, source_id=1, filters=[rule])
+    assert inspector.check_message_type() is rule
+
+    setattr(message, kind, message.document)
+    assert inspector.check_message_type() is None

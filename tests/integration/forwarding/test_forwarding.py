@@ -65,11 +65,11 @@ async def test_edit_message_forward(
         bot,
         aggregator_channel,
         offset,
-        lambda m: m.text is not None and fingerprint in m.text,
+        lambda m: m.message_id == forwarded.message_id and m.text is not None and edited in m.text,
     )
 
     assert edited_msg.text is not None
-    assert fingerprint in edited_msg.text
+    assert edited in edited_msg.text
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -94,18 +94,19 @@ async def test_delete_message_forward(
 
     await bot.delete_message(source_channel, new_message.message_id)
 
-    deadline = time.time() + MESSAGE_TIMEOUT
-    while time.time() < deadline:
+    deadline = time.monotonic() + MESSAGE_TIMEOUT
+    while time.monotonic() < deadline:
         try:
             await bot.edit_message_text(
                 text="for delete",
-                chat_id=source_channel,
+                chat_id=aggregator_channel,
                 message_id=forwarded.message_id,
             )
         except TelegramBadRequest as e:
-            if "message to edit not found" in str(e).lower():
-                break
-        else:
-            await asyncio.sleep(2)
-    else:
-        pytest.fail("forwarded message was not deleted")
+            reason = str(e).lower()
+            if "message to edit not found" in reason:
+                return
+            if "message is not modified" not in reason:
+                raise
+        await asyncio.sleep(2)
+    pytest.fail("forwarded message was not deleted")

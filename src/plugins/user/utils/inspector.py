@@ -61,6 +61,15 @@ def _get_msg_type_attr(message, attr_name: str):
         return msg_text(message) if not msg_has_media(message) else None
     if attr_name == "caption":
         return msg_text(message) if msg_has_media(message) else None
+    if attr_name == "document":
+        return (
+            message.document
+            if msg_has_media(message)
+            and not any(
+                getattr(message, kind, None) for kind in ("audio", "voice", "video", "video_note", "sticker", "gif")
+            )
+            else None
+        )
     return getattr(message, attr_name, None)
 
 

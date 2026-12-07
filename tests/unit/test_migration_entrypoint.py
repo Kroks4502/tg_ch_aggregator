@@ -22,10 +22,27 @@ def test_migration_preflight_never_writes_and_startup_checks_state(
 ):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    migration_dir = tmp_path / "migrations"
-    migration_dir.mkdir()
-    for name in ("001-first.sql", "002-second.sql"):
-        (migration_dir / name).touch()
+    legacy_ids = """001-initial
+002-rename_tables
+003-optimize-history-tables
+004-delete-not-use-fields
+005-cleanup_list
+006-rename-cleanup
+007-change-source-pk
+008-change-category-pk
+009-recreate-index
+010-change-admin-pk
+011-source-history
+012-message-history-idxs
+013-add-source-title-alias
+014-users
+015-alerts
+016-history-timestamptz
+017-history-index
+018-global_alert_rules
+019-message-history-data-reorganize
+020-user-expansion
+021-extend-alert_rule"""
 
     stubs = {
         "pg_isready": "exit 0",
@@ -34,8 +51,8 @@ if [ "$TEST_DB_STATE" = unreachable ]; then exit 2; fi
 case "${!#}" in
     *to_regclass*) echo "$TEST_DB_STATE";;
     *migration_id*)
-        echo "001-first"
-        if [ "$TEST_KNOWN_IDS" = complete ]; then echo "002-second"; fi;;
+        printf '%s\\n' "$TEST_LEGACY_IDS"
+        if [ "$TEST_KNOWN_IDS" = complete ]; then echo "022-add-source-is_deleted"; fi;;
     *) exit 2;;
 esac
 """,
@@ -54,6 +71,7 @@ esac
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "TEST_DB_STATE": state,
         "TEST_KNOWN_IDS": known_ids,
+        "TEST_LEGACY_IDS": legacy_ids,
         "TEST_ALEMBIC_LOG": str(log),
     }
 
@@ -72,7 +90,7 @@ esac
     assert preflight.returncode == exit_code, preflight.stderr
     assert not log.exists()
     if known_ids == "partial":
-        assert "Missing Yoyo migration: 002-second.sql" in preflight.stdout
+        assert "Missing Yoyo migration: 022-add-source-is_deleted" in preflight.stdout
 
     startup = invoke("true")
     assert startup.returncode == exit_code, startup.stderr

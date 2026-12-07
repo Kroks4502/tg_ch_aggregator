@@ -75,6 +75,48 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml logs -f backend
 | `make stop` | Stop development containers and keep their data |
 | `make lint` | Run Ruff lint and formatting checks |
 | `make pre-commit` | Run the configured hooks on all tracked files. Hooks may apply fixes. |
+| `make test-forwarding` | Run the live Telegram forwarding tests with settings from `.env` |
+
+#### Test forwarding in Telegram
+
+Run the full development stack with `DEVELOP_MODE=1`. Configure a dedicated test source in rewrite mode and link
+it to a test category. Set `TEST_TELEGRAM_SOURCE_CHANNEL_ID` and `TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID` to their
+channel IDs. Set `TEST_TELEGRAM_BOT_TOKEN` to a separate Bot API bot that can post in the source, edit messages in
+the destination, and receive channel updates via polling. Then run `make test-forwarding`.
+
+To also test **Add source** and **Check post** through the menu, set `TEST_TELEGRAM_APP_BOT_USERNAME` to the bot
+running in the development stack, and `TEST_TELEGRAM_USER_SESSION` to a separate authorized Telethon `.session`
+file. That account needs access to the test source and administrator rights in the app. Place the test category
+on the first page of **Categories**. The scenario re-adds the test source to that category and posts test messages.
+Tests with missing Telegram settings are skipped.
+
+#### Generate load in a test channel
+
+Run the load script with a separate Telegram account that can post, edit, and delete its messages in the test source.
+It reuses `sessions/flood_telethon.session` by default and prompts for authorization on the first run.
+
+```bash
+uv run --locked --env-file .env tests/load/telegram_flood.py \
+  --chat @test_source --count 12 --concurrency 3 --interval 1 --action-delay 3
+```
+
+Each cycle publishes text, a photo, a two-photo album, and a poll. It then edits the text and the photo and album
+captions (including both album photos), closes the poll, and deletes the posts it created. By default it
+deletes the first photo separately and waits `--action-delay` seconds before cleaning up the second. Use
+`--album-delete all` to delete both photos in a single request. `--count` is the total number of cycles and
+`--concurrency` caps the number running at once through the same Telegram session. `--interval` applies within
+each cycle. Posts to the source are sent one at a time so concurrent cycles cannot interleave the photos of an album.
+Use `--chat=-100…`
+for a private test channel and `--publish-only` to leave fresh posts for the unread-message recovery test.
+The script logs source message IDs. The aggregator forwards native polls even when rewrite mode is enabled.
+
+### Upgrading an existing PostgreSQL volume to 18
+
+The dev and standalone Compose configurations use `postgres:18-alpine` and mount the data volume at
+`/var/lib/postgresql`. For an existing PostgreSQL 15 volume, take a logical backup while PostgreSQL 15
+is still running, then restore it into a fresh PostgreSQL 18 volume or use `pg_upgrade`. Keep the old
+volume until the migrated database is verified. Alembic handles the application schema after the database
+upgrade. The production Compose configuration uses the external PostgreSQL instance.
 
 ### Deployment
 

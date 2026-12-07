@@ -1,5 +1,5 @@
 from aiogram import Bot
-from aiogram.types import Message
+from aiogram.types import BufferedInputFile, Message
 
 from plugins.bot import router, validators
 from plugins.bot.handlers.category.common.constants import (
@@ -24,7 +24,8 @@ async def edit_category_photo_waiting_input(
 
     category_id = menu.path.get_value("c")
     # aiogram: message.photo — список PhotoSize от худшего к лучшему качеству
-    await bot.set_chat_photo(chat_id=category_id, photo=message.photo[-1].file_id)
+    image = await bot.download(message.photo[-1])
+    await bot.set_chat_photo(chat_id=category_id, photo=BufferedInputFile(image.read(), filename="category.jpg"))
 
     return await get_category_menu_success_text(
         category_id=category_id,

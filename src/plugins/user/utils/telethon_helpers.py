@@ -9,13 +9,19 @@
 на Telethon. В PR-5 файл только создаётся без подключения к основному коду.
 """
 
+import json
 import logging
 import random as _random
 
+from telethon import errors as _tl_errors
 from telethon import utils as _tl_utils
 from telethon.tl import types as _tl_types
 from telethon.tl.functions.messages import (
     EditMessageRequest as _EditMessageRequest,
+)
+from telethon.tl.functions.messages import (
+    SendMediaRequest,
+    SendMessageRequest,
 )
 from telethon.tl.functions.messages import (
     SendMultiMediaRequest as _SendMultiMediaRequest,
@@ -135,7 +141,7 @@ async def copy_message(
     target_chat_id: int,
     message,
     *,
-    reply_to: int | None = None,
+    reply_to: _tl_types.InputReplyToMessage | None = None,
     disable_notification: bool = False,
 ) -> object:
     """
@@ -148,10 +154,41 @@ async def copy_message(
     :param client: TelegramClient (userbot).
     :param target_chat_id: Чат-получатель (chat_id агрегатора).
     :param message: Объект сообщения Telethon.
-    :param reply_to: ID сообщения, на которое отвечаем, или None.
+    :param reply_to: Ссылка на сообщение и данные цитаты.
     :param disable_notification: True — без звука.
     :return: Отправленное сообщение Telethon.
     """
+    if reply_to is not None:
+        peer = await client.get_input_entity(target_chat_id)
+        fields = dict(
+            peer=peer,
+            message=msg_text(message) or "",
+            entities=msg_entities(message) or [],
+            silent=disable_notification,
+            reply_to=reply_to,
+        )
+        if msg_has_media(message):
+            request = SendMediaRequest(media=_tl_utils.get_input_media(message.media), **fields)
+        else:
+            request = SendMessageRequest(no_webpage=True, **fields)
+
+        try:
+            result = await client(request)
+        except _tl_errors.BadRequestError:
+            # Telegram can reject quotes after the parent was rewritten.
+            if reply_to.quote_text:
+                request.reply_to.quote_text = None
+                request.reply_to.quote_entities = None
+                request.reply_to.quote_offset = None
+                try:
+                    result = await client(request)
+                except _tl_errors.BadRequestError:
+                    pass
+                else:
+                    return client._get_response_message(request, result, peer)
+        else:
+            return client._get_response_message(request, result, peer)
+
     if not msg_has_media(message):
         return await client.send_message(
             entity=target_chat_id,
@@ -160,7 +197,6 @@ async def copy_message(
             parse_mode=None,
             link_preview=False,
             silent=disable_notification,
-            reply_to=reply_to,
         )
 
     return await client.send_file(
@@ -170,7 +206,6 @@ async def copy_message(
         formatting_entities=msg_entities(message) or [],
         parse_mode=None,
         silent=disable_notification,
-        reply_to=reply_to,
     )
 
 
@@ -273,13 +308,10 @@ async def send_album_with_entities(
 
 
 def tl_message_to_dict(message) -> dict:
-    """
-    Минимальный JSON-сериализуемый снимок сообщения Telethon для сохранения в history.data.
-
-    Заменяет json.loads(message.__str__()) из pyrogram, которое давало полный JSON.
-    Хранится только то, что нужно для диагностики.
-    """
+    """Сериализовать сообщение, сохранив служебные поля истории."""
+    snapshot = json.loads(message.to_json()) if isinstance(message, _tl_types.Message) else {}
     return {
+        **snapshot,
         "id": message.id,
         "date": message.date.isoformat() if message.date else None,
         "edit_date": message.edit_date.isoformat() if getattr(message, "edit_date", None) else None,

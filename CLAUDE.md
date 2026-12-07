@@ -14,8 +14,8 @@
 - **peewee 3** + **psycopg2-binary** + `playhouse.postgres_ext` (`PostgresqlExtDatabase`, `BinaryJSONField`/`JSONField`).
 - **gevent** — psycopg2 пропатчен callback'ом для кооперативной многозадачности (см. [src/db.py](src/db.py)). Любая работа с БД должна происходить через `psql_db`.
 - **APScheduler** (`AsyncIOScheduler`) — фоновые задачи (см. [src/scheduler/run.py](src/scheduler/run.py)).
-- **yoyo-migrations** — миграции PostgreSQL в [migrations/](migrations/) (`*.sql`, иногда есть rollback-файлы). Конфиг: [yoyo.ini](yoyo.ini).
-- **PostgreSQL 14+**, обычно 15-alpine в docker-compose.
+- **Alembic** — миграции PostgreSQL в [alembic/versions/](alembic/versions/).
+- **PostgreSQL 18** в dev и standalone Docker Compose. Production Compose подключается к внешнему PostgreSQL.
 - Тесты: **pytest** + `pytest-asyncio` (auto mode), есть `aiogram` для интеграционных тестов.
 
 ## Архитектура (что куда)
@@ -128,7 +128,7 @@ src/
 
 Entrypoint backend-контейнера ([docker/scripts/backend_entrypoint.sh](docker/scripts/backend_entrypoint.sh)):
 1. Ждёт `pg_isready`.
-2. Запускает `yoyo apply` против `postgresql://...` — миграции применяются автоматически при каждом старте.
+2. Проверяет состояние базы и выполняет `alembic upgrade head`. Для базы Yoyo проверяет все 22 записи перед `alembic stamp 0001`.
 3. Ждёт появления `sessions/user.session` и `sessions/bot.session`.
 4. Запускает `python main.py` (cwd = `/app/src`).
 
@@ -136,7 +136,7 @@ Entrypoint backend-контейнера ([docker/scripts/backend_entrypoint.sh](
 
 ## Миграции
 
-Новая миграция — новый файл `migrations/NNN-name.sql` (нумерация по порядку, сейчас последняя 022). Чистый SQL, можно DDL+DML. Опционально парный `*.rollback.sql`. Не редактируй уже применённые миграции — пиши новую.
+Создавай миграции через `alembic revision` и сохраняй их в `alembic/versions/`. Не редактируй уже применённые ревизии.
 
 При изменении модели в [src/models.py](src/models.py) — обязательно соответствующая миграция. peewee здесь **не** генерирует схему сама.
 
@@ -172,5 +172,5 @@ isort . --settings setup.cfg
 | Новый тип alert | [src/alerts/](src/alerts/) + handlers в [plugins/bot/handlers/alert_rules/](src/plugins/bot/handlers/alert_rules/) + регистрация в [scheduler/run.py](src/scheduler/run.py) или прямой вызов в pipeline |
 | Новый периодический job | [src/scheduler/jobs/](src/scheduler/jobs/) + регистрация в `scheduler/run.py:startup_job` |
 | Новая страница меню бота | [src/plugins/bot/handlers/](src/plugins/bot/handlers/) + кнопка в [buttons.py](src/plugins/bot/buttons.py) |
-| Изменение схемы БД | модель в [src/models.py](src/models.py) **и** новая миграция в [migrations/](migrations/) |
+| Изменение схемы БД | модель в [src/models.py](src/models.py) **и** новая миграция в [alembic/versions/](alembic/versions/) |
 | Новая регулярная очистка сообщений | глобально — `GlobalSettings(key='cleanup_list')`; для конкретного источника — `Source.cleanup_list` (см. [utils/cleanup.py](src/plugins/user/utils/cleanup.py)) |

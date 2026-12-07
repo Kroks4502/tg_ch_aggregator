@@ -114,3 +114,48 @@ async def test_partial_album_keeps_unmapped_items_pending(mocker, client, media_
     assert PENDING_PUBLICATION not in mapped.data
     alerts.assert_awaited_once()
     client.send_read_acknowledge.assert_not_awaited()
+
+
+async def test_publications_to_same_category_do_not_interleave(mocker, client, media_group_message, message):
+    import asyncio
+    from types import SimpleNamespace
+
+    from plugins.user.sources_monitoring import new_message as monitoring
+
+    setup_source(mocker).category_id = -10010
+    setup_repeated(mocker, None)
+    setup_filtered(mocker, None)
+    setup_check_regex_alert(mocker)
+    album_started = asyncio.Event()
+    release_album = asyncio.Event()
+    single_reserved = asyncio.Event()
+
+    def category_message(message_id, grouped_id=None):
+        return SimpleNamespace(id=message_id, grouped_id=grouped_id, date=None, message="", media=None, chat_id=-10010)
+
+    async def publish_album(*_args):
+        album_started.set()
+        await release_album.wait()
+        return [category_message(15, 42), category_message(16, 42)]
+
+    async def save_history(rows):
+        if any(row.source_message_id == message.id for row in rows):
+            single_reserved.set()
+
+    mocker.patch.object(monitoring, "_save_history", side_effect=save_history)
+    mocker.patch.object(monitoring, "new_media_group_messages", side_effect=publish_album)
+    publish_single = mocker.patch.object(monitoring, "new_one_message", return_value=category_message(17))
+    second_item = copy(media_group_message)
+    media_group_message.id, second_item.id, message.id = 10, 11, 12
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(handle_new_messages(client, [media_group_message, second_item]))
+        try:
+            await asyncio.wait_for(album_started.wait(), timeout=1)
+            tasks.create_task(handle_new_messages(client, [message]))
+            await asyncio.wait_for(single_reserved.wait(), timeout=1)
+            publish_single.assert_not_awaited()
+        finally:
+            release_album.set()
+
+    publish_single.assert_awaited_once()

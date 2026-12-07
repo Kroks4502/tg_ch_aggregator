@@ -60,7 +60,7 @@ class CallbackQueryRouter:
         self.admin_router.message.register(
             self._handle_wait_input,
             StateFilter(WaitInput.waiting_text),
-            lambda message: not (message.text or "").startswith("/"),
+            lambda message: message.forward_origin is not None or not (message.text or "").startswith("/"),
         )
 
     # ------------------------------------------------------------------ page
@@ -231,7 +231,7 @@ class CallbackQueryRouter:
             inner.__qualname__ = func.__qualname__
             inner.__module__ = func.__module__
 
-            self.public_router.message.register(inner, Command(*cmd_list))
+            self.public_router.message.register(inner, F.forward_origin.is_(None), Command(*cmd_list))
             return inner
 
         return decorator
@@ -285,7 +285,7 @@ class CallbackQueryRouter:
                 markup=menu.reply_markup,
             )
 
-        target_router.message.register(inner, Command(re.compile(rf"{cmd_name}\Z")))
+        target_router.message.register(inner, F.forward_origin.is_(None), Command(re.compile(rf"{cmd_name}\Z")))
 
     async def _handle_wait_input(
         self,

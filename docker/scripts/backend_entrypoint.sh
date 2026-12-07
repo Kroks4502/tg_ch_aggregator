@@ -2,11 +2,11 @@
 
 graceful_shutdown() {
     echo "Get signal to shutdown..."
-    
+
     if [ -n "$PYTHON_PID" ]; then
         echo "Sending SIGTERM to Python process (PID: $PYTHON_PID)..."
         kill -TERM "$PYTHON_PID"
-        
+
         for i in {1..30}; do
             if ! kill -0 "$PYTHON_PID" 2>/dev/null; then
                 echo "Python process successfully shutdown"
@@ -14,11 +14,11 @@ graceful_shutdown() {
             fi
             sleep 0.1
         done
-        
+
         echo "Process not shutdown, sending SIGKILL..."
         kill -KILL "$PYTHON_PID" 2>/dev/null
     fi
-    
+
     exit 0
 }
 
@@ -52,13 +52,36 @@ migration_state=$(psql -X -v ON_ERROR_STOP=1 -tAc "
 
 if [ "$migration_state" = "yoyo" ]; then
     applied=$(psql -X -v ON_ERROR_STOP=1 -tAc 'SELECT migration_id FROM _yoyo_migration') || exit 1
-    for migration in migrations/*.sql; do
-        migration_id=${migration##*/}
-        if ! grep -Fxq -- "${migration_id%.sql}" <<< "$applied"; then
-            echo "Missing Yoyo migration: $migration_id. Apply pending migrations from main before upgrading."
+    # Legacy migration IDs required by Alembic baseline 0001.
+    while IFS= read -r migration_id; do
+        if ! grep -Fxq -- "$migration_id" <<< "$applied"; then
+            echo "Missing Yoyo migration: $migration_id. Apply pending migrations from the previous release before upgrading."
             exit 1
         fi
-    done
+    done <<'YOYO_MIGRATION_IDS'
+001-initial
+002-rename_tables
+003-optimize-history-tables
+004-delete-not-use-fields
+005-cleanup_list
+006-rename-cleanup
+007-change-source-pk
+008-change-category-pk
+009-recreate-index
+010-change-admin-pk
+011-source-history
+012-message-history-idxs
+013-add-source-title-alias
+014-users
+015-alerts
+016-history-timestamptz
+017-history-index
+018-global_alert_rules
+019-message-history-data-reorganize
+020-user-expansion
+021-extend-alert_rule
+022-add-source-is_deleted
+YOYO_MIGRATION_IDS
 fi
 
 if [ "${1:-}" = "--check-migrations" ]; then

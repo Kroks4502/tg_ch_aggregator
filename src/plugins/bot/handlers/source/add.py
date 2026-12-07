@@ -1,17 +1,19 @@
 import logging
 import re
 
-from aiogram.types import Message
+from aiogram.types import Message, MessageOriginChannel
+from telethon import errors as telethon_errors
 from telethon import utils as tl_utils
 from telethon.errors import UserAlreadyParticipantError
 from telethon.tl.functions.channels import JoinChannelRequest
-from telethon.tl.functions.messages import ImportChatInviteRequest
+from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+from telethon.tl.types import ChatInvite, ChatInviteAlready, ChatInvitePeek
 
 from clients import get_user_client
 from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router, validators
-from plugins.bot.constants.text import ERROR_UNKNOWN
+from plugins.bot.constants.text import ERROR_NOT_CHANNEL, ERROR_UNKNOWN
 from plugins.bot.handlers.source.common.constants import (
     ACTION_ENTER_SOURCE_LINK,
     ERROR_EXISTED_SOURCE,
@@ -32,12 +34,9 @@ async def add_source_waiting_input(
     message: Message,
     menu: Menu,
 ):
-    validators.is_text(message)
-
-    entity, source_link = await _get_channel_entity(message)
+    entity, invite_hash = await _get_channel_entity(message)
+    entity = await _join_to_chat(entity, invite_hash)
     validators.is_channel(entity)
-
-    entity = await _join_to_chat(entity, source_link)
 
     category_id = menu.path.get_value("c")
     source_obj = await _create_source(entity, category_id)
@@ -65,35 +64,62 @@ async def add_source(menu: Menu):
 
 
 async def _get_channel_entity(message: Message):
+    origin = message.forward_origin
+    if isinstance(origin, MessageOriginChannel):
+        try:
+            entity = await get_user_client().get_entity(origin.chat.username or origin.chat.id)
+        except (ValueError, telethon_errors.ChannelPrivateError) as error:
+            raise ValueError("❌ Пользовательскому клиенту недоступен канал. Отправь ссылку-приглашение.") from error
+        return entity, None
+    if origin is not None:
+        raise ValueError(ERROR_NOT_CHANNEL)
+
+    validators.is_text(message)
     try:
         source_link = message.text.strip(" /\n")
-        if re.match(r"https://t\.me/(\+|joinchat/)", source_link):
-            from telethon.tl.functions.messages import CheckChatInviteRequest
-
-            hash_val = re.sub(r"https://t\.me/(\+|joinchat/)", "", source_link)
-            invite_info = await get_user_client()(CheckChatInviteRequest(hash=hash_val))
-            return invite_info, source_link
+        invite = re.fullmatch(r"https://t\.me/(?:\+|joinchat/)([^/\s]+)", source_link)
+        if invite:
+            invite_hash = invite[1]
+            invite_info = await get_user_client()(CheckChatInviteRequest(hash=invite_hash))
+            return invite_info, invite_hash
 
         username = re.sub(r"(https://)|((\.|)t\.me(/|))", "", source_link)
-        entity = await get_user_client().get_entity(username)
-        return entity, username
+        lookup = int(username) if re.fullmatch(r"-?\d+", username) else username
+        entity = await get_user_client().get_entity(lookup)
+        return entity, None
 
     except Exception as e:
         logging.error(e, exc_info=True)
         raise ValueError(f"{ERROR_UNKNOWN}\n\n{e}")
 
 
-async def _join_to_chat(entity, source_link: str):
+async def _join_to_chat(entity, invite_hash: str | None):
+    if isinstance(entity, ChatInvite):
+        if not entity.broadcast or entity.megagroup:
+            raise ValueError(ERROR_NOT_CHANNEL)
+    elif isinstance(entity, (ChatInviteAlready, ChatInvitePeek)):
+        validators.is_channel(entity.chat)
+        if isinstance(entity, ChatInviteAlready):
+            return entity.chat
+    else:
+        validators.is_channel(entity)
+
+    client = get_user_client()
     try:
-        if re.match(r"https://t\.me/(\+|joinchat/)", source_link):
-            hash_val = re.sub(r"https://t\.me/(\+|joinchat/)", "", source_link)
-            result = await get_user_client()(ImportChatInviteRequest(hash=hash_val))
+        if invite_hash is not None:
+            try:
+                result = await client(ImportChatInviteRequest(hash=invite_hash))
+            except UserAlreadyParticipantError:
+                current_invite = await client(CheckChatInviteRequest(hash=invite_hash))
+                if isinstance(current_invite, ChatInviteAlready):
+                    return current_invite.chat
+                raise
             return result.chats[0]
 
-        await get_user_client()(JoinChannelRequest(entity))
-        return entity
-
-    except UserAlreadyParticipantError:
+        try:
+            await client(JoinChannelRequest(entity))
+        except UserAlreadyParticipantError:
+            pass
         return entity
     except Exception as e:
         logging.error(e, exc_info=True)
