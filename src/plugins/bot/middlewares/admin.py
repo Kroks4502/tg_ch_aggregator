@@ -18,6 +18,11 @@ async def _is_admin_cached(user_id: int) -> bool:
         return bool(result)
 
 
+def invalidate_admin_cache(user_id: int) -> None:
+    """Сбросить кеш прав администратора для пользователя."""
+    _is_admin_cached.cache_invalidate(user_id)
+
+
 class AdminOnlyMiddleware(BaseMiddleware):
     """
     Прерывает обработку callback_query от не-админов.

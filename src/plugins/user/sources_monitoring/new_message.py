@@ -185,8 +185,9 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         if blocked:
             blocked.remove(value=first_msg.grouped_id or first_msg.id)
 
-        if exc and (history_obj := history.get(first_msg.id)):
-            history_obj.data["first_message"]["exception"] = exc.to_dict()
+        if exc:
+            for history_obj in history.values():
+                history_obj.data["first_message"]["exception"] = exc.to_dict()
 
         if history:
             async with AsyncSessionLocal() as session:
