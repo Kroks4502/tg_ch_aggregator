@@ -21,7 +21,6 @@ async def get_chat_info(source_obj: Source) -> str:
     if getattr(entity, "fake", False):
         text.append("Фейк: True 🔺")
 
-    # Telethon: noforwards = нет пересылки (pyrogram: has_protected_content)
     if getattr(entity, "noforwards", False):
         text.append("Запрет пересылки: True " + ("✅" if source_obj.is_rewrite else "⚠"))
 

@@ -193,7 +193,7 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
    docker compose -f docker/docker-compose.prod.yml run --rm create_sessions
    ```
 
-   This creates `telethon-user.session` in the existing session volume and preserves the Pyrogram `user.session` for rollback. The aiogram bot uses `TELEGRAM_BOT_TOKEN`.
+   This creates `telethon-user.session` in the session volume. The aiogram bot uses `TELEGRAM_BOT_TOKEN`.
 
    For a database managed by Yoyo, apply all migrations through `022-add-source-is-deleted` from the previous release before deployment. Alembic checks the Yoyo migration records before stamping the baseline. On an empty database, Alembic creates the schema directly.
 

@@ -363,8 +363,7 @@ class CallbackQueryRouter:
                 prev_menu_message_id=prev_menu_message_id,
             )
 
-        # Удалить предыдущее меню (сообщение бота с кнопкой ➕Добавить и т.п.),
-        # повторяет оригинальное `callback_query.message.delete()` из pyrogram-роутера.
+        # Удалить предыдущее меню после обработки ввода.
         if meta.get("delete_previous_menu") and prev_menu_chat_id and prev_menu_message_id:
             try:
                 await message.bot.delete_message(
