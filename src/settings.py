@@ -23,6 +23,7 @@ def _parse_message_history_retention_months() -> int:
 
 BASE_DIR = Path(__file__).parent
 SESSIONS_DIR = BASE_DIR.parent / "sessions"
+TELETHON_SESSION_PATH = SESSIONS_DIR / "telethon-user.session"
 DUMP_MESSAGES_DIR = BASE_DIR.parent / "tests" / "dump_messages"
 DUMP_MESSAGES_DIRS_BY_OPERATION = {
     Operation.NEW: DUMP_MESSAGES_DIR / "new_messages",

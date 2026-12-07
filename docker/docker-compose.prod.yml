@@ -1,25 +1,6 @@
 name: tg_ch_aggregator
 
 services:
-  postgres:
-    image: postgres:15-alpine
-    restart: always
-    ports:
-      - "127.0.0.1:5432:5432"
-    expose:
-      - "5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data:cached
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   backend:
     image: ${BACKEND_IMAGE}
     entrypoint: ["/app/docker/scripts/backend_entrypoint.sh"]
@@ -35,11 +16,6 @@ services:
       TELEGRAM_API_ID: ${TELEGRAM_API_ID}
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      create_sessions:
-        condition: service_completed_successfully
     volumes:
       - sessions_data:/app/sessions
     restart: unless-stopped
@@ -48,8 +24,10 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    networks: [platform]
 
   create_sessions:
+    profiles: [setup]
     image: ${BACKEND_IMAGE}
     command: python create_tg_sessions.py
     environment:
@@ -67,11 +45,13 @@ services:
       - sessions_data:/app/sessions
     stdin_open: true
     tty: true
-    # For entering the container and entering the authorization parameters:
-    # docker attach tg_ch_aggregator-create_sessions-1
+    networks: [platform]
 
 volumes:
-  postgres_data:
-    driver: local
   sessions_data:
     driver: local
+
+networks:
+  platform:
+    external: true
+    name: platform

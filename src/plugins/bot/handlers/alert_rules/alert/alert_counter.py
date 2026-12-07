@@ -1,5 +1,4 @@
 from datetime import timedelta
-from types import SimpleNamespace
 
 from sqlalchemy import text
 
@@ -40,22 +39,23 @@ _HISTORY_SQL = text("""
       AND mh.deleted_at IS NULL
       AND (
         (
-          mh.data->'last_message_without_error' IS NOT NULL
+          mh.data->'last_message_without_error'->'category' IS NOT NULL
           AND (
             mh.data->'last_message_without_error'->'category'->>'text' IS NOT NULL
             OR mh.data->'last_message_without_error'->'category'->>'caption' IS NOT NULL
           )
         )
         OR (
-          mh.data->'last_message_without_error' IS NULL
+          mh.data->'last_message_without_error'->'category' IS NULL
           AND (
             mh.data->'first_message'->'category'->>'text' IS NOT NULL
             OR mh.data->'first_message'->'category'->>'caption' IS NOT NULL
           )
         )
       )
-      AND (:category_id::bigint IS NULL OR mh.category_id = :category_id)
+      AND (CAST(:category_id AS bigint) IS NULL OR mh.category_id = :category_id)
     ORDER BY mh.id DESC
+    LIMIT :limit OFFSET :offset
 """)
 
 _COUNT_SQL = text("""
@@ -69,21 +69,21 @@ _COUNT_SQL = text("""
           AND mh.deleted_at IS NULL
           AND (
             (
-              mh.data->'last_message_without_error' IS NOT NULL
+              mh.data->'last_message_without_error'->'category' IS NOT NULL
               AND (
                 mh.data->'last_message_without_error'->'category'->>'text' IS NOT NULL
                 OR mh.data->'last_message_without_error'->'category'->>'caption' IS NOT NULL
               )
             )
             OR (
-              mh.data->'last_message_without_error' IS NULL
+              mh.data->'last_message_without_error'->'category' IS NULL
               AND (
                 mh.data->'first_message'->'category'->>'text' IS NOT NULL
                 OR mh.data->'first_message'->'category'->>'caption' IS NOT NULL
               )
             )
           )
-          AND (:category_id::bigint IS NULL OR mh.category_id = :category_id)
+          AND (CAST(:category_id AS bigint) IS NULL OR mh.category_id = :category_id)
     ) sub
 """)
 
@@ -102,10 +102,9 @@ async def get_alert_counter_messages(
     async with AsyncSessionLocal() as session:
         total = (await session.execute(_COUNT_SQL, params)).scalar()
         pagination = menu.set_pagination(total_items=total, size=ALERT_COUNTER_MAX_MESSAGES)
-        _HISTORY_SQL.bindparams(**params).columns()
         category_messages = (
             await session.execute(
-                text(str(_HISTORY_SQL.text) + " LIMIT :limit OFFSET :offset"),
+                _HISTORY_SQL,
                 {**params, "limit": pagination.size, "offset": pagination.offset},
             )
         ).all()
@@ -166,18 +165,12 @@ def _get_category_messages_texts(rows) -> list[str]:
 
 def get_short_text(data: dict, line: int) -> str:
     if not data or not (
-        message_data := ((data.get("last_message_without_error") or data.get("first_message")).get("category"))
+        message_data := (data.get("last_message_without_error") or {}).get("category")
+        or (data.get("first_message") or {}).get("category")
     ):
         return ""
 
-    if "_" not in message_data:
-        return ""
-
-    message_data = dict(message_data)
-    message_data.pop("_")
-    message = SimpleNamespace(**message_data)
-    text = message.text or message.caption
-    if text:
+    if text := message_data.get("text") or message_data.get("caption"):
         words = get_words(text=text, line=line)
         return " ".join(words[:ALERT_COUNTER_MAX_WORDS]).rstrip(".,:;?!\"'`)(") + (
             "…" if len(words) > ALERT_COUNTER_MAX_WORDS else ""

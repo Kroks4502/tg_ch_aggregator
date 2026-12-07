@@ -56,11 +56,11 @@ class CallbackQueryRouter:
 
         # Универсальный handler ожидания текстового ввода (FSM).
         # Регистрируется на admin_router: состояние WaitInput ставится только
-        # через admin-действия; ~Command() — чтобы /cancel не поглощался.
+        # через admin-действия; команды обрабатываются отдельными хендлерами.
         self.admin_router.message.register(
             self._handle_wait_input,
             StateFilter(WaitInput.waiting_text),
-            ~Command(),
+            lambda message: not (message.text or "").startswith("/"),
         )
 
     # ------------------------------------------------------------------ page

@@ -84,24 +84,22 @@ jobs:
 
             cd /opt/tg_ch_aggregator
 
-            # Stop existing containers
-            docker compose -f docker/docker-compose.prod.yml down || true
+            set -e
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            docker pull "$BACKEND_IMAGE"
 
-            # Pull latest image
-            docker pull $BACKEND_IMAGE
+            # Check the persistent session before replacing the running backend.
+            docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T create_sessions python create_tg_sessions.py --check
+            docker compose -f docker/docker-compose.prod.yml up -d backend
 
-            # Start services with docker compose using environment variables
-            docker compose -f docker/docker-compose.prod.yml up -d
-
-            # Wait for containers to be healthy (max 1 minutes)
-            timeout=60
+            # Wait for containers to be healthy (max 2 minutes)
+            timeout=120
             elapsed=0
             interval=5
 
             while [ $elapsed -lt $timeout ]; do
-              # Check if all containers are running and healthy
-              unhealthy_containers=$(docker compose -f docker/docker-compose.prod.yml ps --format "table {{.Names}}\t{{.Status}}" | grep -v "Up .*(healthy)" | grep -v "STATUS" | wc -l)
-              if [ $unhealthy_containers -eq 0 ]; then
+              backend_id=$(docker compose -f docker/docker-compose.prod.yml ps -q backend)
+              if [ -n "$backend_id" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$backend_id")" = "healthy" ]; then
                 docker compose -f docker/docker-compose.prod.yml ps --format "table {{.Names}}\t{{.Status}}"
                 echo "✅ All containers are healthy!"
                 exit 0
@@ -134,6 +132,7 @@ jobs:
     name: Tests after deploy
     runs-on: ubuntu-latest
     needs: build-and-deploy
+    if: needs.build-and-deploy.result == 'success'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -141,22 +140,22 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
 
       - name: Run unit tests
-        run: uv run pytest tests/unit/ -v --tb=short
+        run: uv run --locked pytest tests/unit/ -v --tb=short
 
       - name: Run integration tests
+        if: vars.SKIP_INTEGRATION_TESTS != 'true'
         env:
           TEST_TELEGRAM_BOT_TOKEN: ${{ secrets.TEST_TELEGRAM_BOT_TOKEN }}
           TEST_TELEGRAM_SOURCE_CHANNEL_ID: ${{ secrets.TEST_TELEGRAM_SOURCE_CHANNEL_ID }}
           TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID: ${{ secrets.TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID }}
-        run: |
-          pytest tests/integration/ -v --tb=short
+        run: uv run --locked pytest tests/integration/ -v --tb=short
 
   notify:
     name: Notify

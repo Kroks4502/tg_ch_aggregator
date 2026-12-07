@@ -1,19 +1,18 @@
-"""
-Обработчик сервисных сообщений в источниках (Telethon).
+import logging
 
-Сервисные сообщения (pin, join, leave, etc.) просто помечаются прочитанными.
-"""
+from telethon import utils
 
-from telethon import events
+from plugins.user.sources_monitoring.common import _get_active_source_ids
 
-from plugins.user.sources_monitoring.common import is_monitored_filter
+log = logging.getLogger(__name__)
 
 
-async def on_service_message(event: events.NewMessage.Event):
-    """Пометить сервисное сообщение в источнике прочитанным."""
-    if not await is_monitored_filter(event):
+async def on_service_message(client, message) -> None:
+    """Пометить сервисное сообщение в активном источнике прочитанным."""
+    chat_id = utils.get_peer_id(message.peer_id)
+    if chat_id not in await _get_active_source_ids():
         return
     try:
-        await event.client.send_read_acknowledge(event.chat_id, max_id=event.message.id)
+        await client.send_read_acknowledge(chat_id, max_id=message.id)
     except Exception:
-        pass
+        log.exception("Не удалось отметить сервисное сообщение %s в чате %s прочитанным", message.id, chat_id)

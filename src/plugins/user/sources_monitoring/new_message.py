@@ -95,6 +95,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     blocked = None
     source = None
     history: dict[int, MessageHistory] = {}
+    published = []
     exc = None
     try:
         blocked = set_blocking(
@@ -118,7 +119,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             history[msg.id] = MessageHistory(
                 source_id=source.id,
                 source_message_id=msg.id,
-                source_media_group_id=msg.grouped_id,
+                source_media_group_id=str(msg.grouped_id) if msg.grouped_id is not None else None,
                 source_forward_from_chat_id=fwd_origin[0] if fwd_origin else None,
                 source_forward_from_message_id=fwd_origin[1] if fwd_origin else None,
                 category_id=source.category_id,
@@ -156,13 +157,10 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             history_obj = history[src_msg.id]
             history_obj.category_message_rewritten = source.is_rewrite
             history_obj.category_message_id = cat_msg.id
-            history_obj.category_media_group_id = cat_msg.grouped_id
+            history_obj.category_media_group_id = str(cat_msg.grouped_id) if cat_msg.grouped_id is not None else None
             history_obj.data["first_message"]["category"] = tl_message_to_dict(cat_msg)
 
-            await check_message_by_regex_alert_rule(
-                category_id=history_obj.category_id,
-                message=cat_msg,
-            )
+            published.append(cat_msg)
 
     except MessageBaseError as e:
         exc = e
@@ -182,18 +180,19 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     except Exception as error:
         exc = MessageUnknownError(operation=NEW, message=first_msg, error=error)
     finally:
-        if blocked:
-            blocked.remove(value=first_msg.grouped_id or first_msg.id)
-
         if exc:
             for history_obj in history.values():
                 history_obj.data["first_message"]["exception"] = exc.to_dict()
 
-        if history:
-            async with AsyncSessionLocal() as session:
-                for history_obj in history.values():
-                    session.add(history_obj)
-                await session.commit()
+        try:
+            if history:
+                async with AsyncSessionLocal() as session:
+                    for history_obj in history.values():
+                        session.add(history_obj)
+                    await session.commit()
+        finally:
+            if blocked:
+                blocked.remove(value=first_msg.grouped_id or first_msg.id)
 
         if source_messages:
             try:
@@ -203,6 +202,12 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
                 )
             except Exception:
                 pass
+
+    for message in published:
+        try:
+            await check_message_by_regex_alert_rule(category_id=source.category_id, message=message)
+        except Exception:
+            log.exception("Не удалось проверить регулярные оповещения для сообщения %s", message.id)
 
 
 async def get_repeated_history_id_or_none(message) -> int | None:

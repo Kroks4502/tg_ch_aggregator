@@ -1,11 +1,13 @@
 import logging
 
 from sqlalchemy import select
+from telethon.types import MessageService
 
 from clients import telethon_user_client
 from db import AsyncSessionLocal
 from models import Source
 from plugins.user.sources_monitoring.new_message import handle_new_messages
+from plugins.user.sources_monitoring.service_message import on_service_message
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +19,10 @@ async def processing_unread_messages_job():
     logger.info("Found %d message groups (singles + albums)", len(groups))
     for messages in groups:
         logger.debug("Processing group of %d message(s), first id=%s", len(messages), messages[0].id)
-        await handle_new_messages(telethon_user_client, messages)
+        if isinstance(messages[0], MessageService):
+            await on_service_message(telethon_user_client, messages[0])
+        else:
+            await handle_new_messages(telethon_user_client, messages)
     logger.debug("Job completed")
 
 
@@ -42,11 +47,21 @@ async def _get_unread_message_groups() -> list[list]:
             continue
         logger.debug("Dialog %s has %d unread messages", dialog.id, dialog.unread_count)
 
+        oldest = None
         async for msg in telethon_user_client.iter_messages(dialog.id, limit=dialog.unread_count):
-            if not msg.grouped_id:
+            oldest = msg
+            if not getattr(msg, "grouped_id", None):
                 singles.append([msg])
             else:
                 albums.setdefault((msg.chat_id, msg.grouped_id), []).append(msg)
+
+        # Окно непрочитанных может начинаться в середине альбома.
+        if oldest and getattr(oldest, "grouped_id", None):
+            album = albums[(oldest.chat_id, oldest.grouped_id)]
+            async for msg in telethon_user_client.iter_messages(dialog.id, max_id=oldest.id, limit=9):
+                if getattr(msg, "grouped_id", None) != oldest.grouped_id:
+                    break
+                album.append(msg)
 
     album_groups = [sorted(msgs, key=lambda m: m.id) for msgs in albums.values()]
     all_groups = singles + album_groups

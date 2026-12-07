@@ -26,7 +26,7 @@ Create your own news feeds from Telegram channels!
 - Docker 24.0.0 or higher
 - Docker Compose 2.25.0 or higher
 - PostgreSQL 14 or higher
-- Python 3.13 or higher
+- Python 3.14 or higher
 - Telethon 1.36+
 - Telegram API credentials
 
@@ -80,7 +80,7 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
    TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID=
    ```
 
-3. **Create Telegram sessions (this will be interactive)**
+3. **Create the Telegram user session (this will be interactive)**
 
    - Enter User phone number
    - Enter confirmation code
@@ -97,6 +97,16 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
    ```
 
 ### Deployment
+
+**Docker Compose variants:**
+
+| File | When to use |
+|------|-------------|
+| `docker/docker-compose.prod.yml` | Deploy on [vps-platform](https://github.com/nzvekov/vps-platform) — uses shared Postgres on the `platform` Docker network |
+| `docker/docker-compose.full.yml` | Standalone deploy with its own Postgres — fallback for a plain VPS without vps-platform |
+| `docker/docker-compose.dev.yml` | Local development |
+
+The CI workflow uses `docker-compose.prod.yml` by default.
 
 1. **Fork the repository**
 
@@ -152,25 +162,34 @@ sudo apt update
 sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-4. **Deploy**
+4. **Prepare Telegram and PostgreSQL**
 
-   Run the workflow "[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)"
+   Before the first Telethon deployment, authorize the userbot on the deploy server. Set `BACKEND_IMAGE` to the new image tag and provide the application environment used by Compose, including `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`. The image and Compose file are published by the deploy workflow before its session check.
 
-5. **Create Telegram sessions in Docker container (this will be interactive)**
-
-   The workflow "[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)" will start the container `create_sessions` and wait for the authorization parameters if don't have session files.
-
-   On the **deploy server** (SSH session as the deploy user), check the latest logs:
    ```shell
-   docker logs --tail 20 tg_ch_aggregator-create_sessions-1
+   cd /opt/tg_ch_aggregator
+   docker compose -f docker/docker-compose.prod.yml run --rm create_sessions
    ```
 
-   Still on the server, attach to the container; in **that** terminal, enter the interactive prompts (phone number, confirmation code, two-step password if enabled):
+   This creates `telethon-user.session` in the existing session volume and preserves the Pyrogram `user.session` for rollback. The aiogram bot uses `TELEGRAM_BOT_TOKEN`.
+
+   For a database managed by Yoyo, apply all migrations through `022-add-source-is-deleted` from the previous release before deployment. Alembic checks the Yoyo migration records before stamping the baseline. On an empty database, Alembic creates the schema directly.
+
+5. **Deploy**
+
+   Run or rerun the workflow “[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)”.
+
+6. **Set up daily restart cron**
+
+   On the deploy server, run once to restart the bot every day at 3:00 UTC:
+
    ```shell
-   docker attach tg_ch_aggregator-create_sessions-1
+   mkdir -p /opt/tg_ch_aggregator/logs
+   (crontab -l 2>/dev/null | grep -v 'tg_ch_aggregator_backend'; \
+     echo "0 3 * * * docker restart tg_ch_aggregator_backend >> /opt/tg_ch_aggregator/logs/cron.log 2>&1") | crontab -
    ```
 
-6. **Check the deployment**
+7. **Check the deployment**
 
    ```shell
    docker ps
@@ -205,7 +224,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 [Python-badge]: https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54
 
 [Telethon-url]: https://docs.telethon.dev/
-[Telethon-badge]: https://img.shields.io/badge/Telethon-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white
+[Telethon-badge]: https://img.shields.io/badge/Telethon-ff1709?style=for-the-badge&logo=telegram&color=bf431d
 
 [Postgres-url]: https://www.postgresql.org/
 [Postgres-badge]: https://img.shields.io/badge/postgres-%23316192.svg?style=for-the-badge&logo=postgresql&logoColor=white

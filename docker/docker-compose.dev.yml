@@ -49,6 +49,7 @@ services:
       retries: 3
 
   create_sessions:
+    profiles: [setup]
     build:
       context: ..
       dockerfile: docker/Dockerfile

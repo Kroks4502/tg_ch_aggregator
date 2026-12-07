@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -30,8 +30,8 @@ WITH counts AS (
     FROM message_history
     WHERE created_at >= :interval_30d
       AND repeat_history_id IS NULL
-      AND (:source_id::bigint IS NULL OR source_id = :source_id)
-      AND (:category_id::bigint IS NULL OR category_id = :category_id)
+      AND (CAST(:source_id AS bigint) IS NULL OR source_id = :source_id)
+      AND (CAST(:category_id AS bigint) IS NULL OR category_id = :category_id)
 )
 SELECT
     COUNT(created_at) AS fdw_30d,
@@ -84,7 +84,7 @@ async def message_history_statistics(menu: Menu):
 
 
 async def get_statistic_text(source_id=None, category_id=None) -> str:
-    current_timestamp = datetime.now()
+    current_timestamp = datetime.now(UTC)
     params = dict(
         interval_30d=current_timestamp - timedelta(days=30),
         interval_7d=current_timestamp - timedelta(days=7),

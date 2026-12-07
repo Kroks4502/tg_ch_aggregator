@@ -1,4 +1,5 @@
 import logging
+from copy import copy
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -43,20 +44,23 @@ async def test_media_group_message(
 
     mock_new_media_group_messages = mocker.patch(
         "plugins.user.sources_monitoring.new_message.new_media_group_messages",
-        return_value=[MagicMock()],
+        return_value=[MagicMock(id=10, grouped_id=456), MagicMock(id=11, grouped_id=456)],
     )
 
     mock_history_save = setup_history_save(mocker)
 
     # В Telethon-архитектуре handle_new_messages вызывается с полным списком сообщений альбома
     ###
-    await handle_new_messages(client=client, source_messages=[media_group_message, media_group_message])
+    second_message = copy(media_group_message)
+    second_message.id = 1
+    album = [media_group_message, second_message]
+    await handle_new_messages(client=client, source_messages=album)
     ###
 
     # Telethon: new_media_group_messages(client, messages, source) — позиционно
     mock_new_media_group_messages.assert_called_once_with(
         client,
-        [media_group_message, media_group_message],
+        album,
         mock_source,
     )
     mock_repeated.assert_called()
@@ -65,21 +69,15 @@ async def test_media_group_message(
     # Telethon: send_read_acknowledge заменяет read_chat_history
     client.send_read_acknowledge.assert_called_once()
 
-    history = mock_history_save.call_args.args[0]
-    history_new_message_asserts(
-        history=history,
-        input_source=mock_source,
-        input_message=media_group_message,
-    )
-    history_with_category_asserts(
-        history=history,
-        input_source=mock_source,
-        mock_category_msg=mock_new_media_group_messages.return_value[0],
-    )
+    assert mock_history_save.call_count == len(album)
+    for call, source_message, copied_message in zip(
+        mock_history_save.call_args_list, album, mock_new_media_group_messages.return_value, strict=True
+    ):
+        history = call.args[0]
+        history_new_message_asserts(history=history, input_source=mock_source, input_message=source_message)
+        history_with_category_asserts(history=history, input_source=mock_source, mock_category_msg=copied_message)
 
     assert len(blocking_messages.get(key=media_group_message.chat.id)) == 0
 
-    assert (
-        "Источник 0 отправил сообщение 0 (album=True)" in caplog.text
-    )
-    default_new_message_log_asserts(caplog=caplog)
+    assert "Источник 0 отправил сообщение 0 (album=True)" in caplog.text
+    default_new_message_log_asserts(caplog=caplog, block_id=media_group_message.grouped_id)

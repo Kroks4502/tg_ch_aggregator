@@ -28,13 +28,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "category",
-        sa.Column("id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.BigInteger(), autoincrement=False, nullable=False),
         sa.Column("title", sa.String(255), nullable=False),
         sa.PrimaryKeyConstraint("id", name="category_pk"),
     )
     op.create_table(
         "user",
-        sa.Column("id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.BigInteger(), autoincrement=False, nullable=False),
         sa.Column("username", sa.String(255), nullable=False),
         sa.Column("is_admin", sa.Boolean(), nullable=False, server_default="false"),
         sa.Column(
@@ -53,11 +53,11 @@ def upgrade() -> None:
     )
     op.create_table(
         "source",
-        sa.Column("id", sa.BigInteger(), nullable=False),
+        sa.Column("id", sa.BigInteger(), autoincrement=False, nullable=False),
         sa.Column("title", sa.String(255), nullable=False),
         sa.Column("title_alias", sa.String(255), nullable=True),
         sa.Column("category_id", sa.BigInteger(), nullable=False),
-        sa.Column("cleanup_list", sa.JSON(), nullable=False, server_default="'[]'"),
+        sa.Column("cleanup_list", sa.JSON(), nullable=False, server_default=sa.text("'[]'::json")),
         sa.Column("is_rewrite", sa.Boolean(), nullable=False, server_default="false"),
         sa.Column("is_deleted", sa.Boolean(), nullable=False, server_default="false"),
         sa.ForeignKeyConstraint(["category_id"], ["category.id"], ondelete="CASCADE"),
@@ -122,7 +122,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("edited_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("data", JSONB(), nullable=False, server_default="'[]'::jsonb"),
+        sa.Column("data", JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
         sa.ForeignKeyConstraint(["category_id"], ["category.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["filter_id"], ["filter.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["repeat_history_id"], ["message_history.id"], ondelete="SET NULL"),

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from aiogram.types import Message
 from aiogram.types import User as AiogramUser
@@ -45,7 +45,7 @@ async def _update_or_create_user(user: AiogramUser):
     async with AsyncSessionLocal() as session:
         user_obj = await session.get(User, user.id)
         if user_obj:
-            user_obj.last_interaction_at = datetime.now()
+            user_obj.last_interaction_at = datetime.now(UTC)
             session.add(user_obj)
         else:
             session.add(User(id=user.id, username=user.username or str(user.id)))

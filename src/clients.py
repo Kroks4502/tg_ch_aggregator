@@ -5,13 +5,13 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from telethon import TelegramClient
 
 from plugins.user.utils.album_collector import AlbumCollector
-from settings import API_HASH, API_ID, BOT_TOKEN, SESSIONS_DIR
+from settings import API_HASH, API_ID, BOT_TOKEN, IS_ONLY_BOT, SESSIONS_DIR, TELETHON_SESSION_PATH
 
 SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Userbot (Telethon) — заменяет pyrogram user_client
 telethon_user_client = TelegramClient(
-    str(SESSIONS_DIR / "user"),
+    None if IS_ONLY_BOT else str(TELETHON_SESSION_PATH),
     api_id=API_ID,
     api_hash=API_HASH,
 )

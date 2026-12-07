@@ -25,22 +25,18 @@ ALL = [
 _mock_session = None
 
 
-def default_new_message_log_asserts(caplog) -> None:
-    default_log_asserts(caplog=caplog, operation=Operation.NEW)
+def default_new_message_log_asserts(caplog, block_id: int = 0) -> None:
+    default_log_asserts(caplog=caplog, operation=Operation.NEW, block_id=block_id)
 
 
 def setup_repeated(mocker: MockerFixture, return_value=...) -> MagicMock:
-    mock = mocker.patch(
-        "plugins.user.sources_monitoring.new_message.get_repeated_history_id_or_none"
-    )
+    mock = mocker.patch("plugins.user.sources_monitoring.new_message.get_repeated_history_id_or_none")
     set_return_value(mock, return_value)
     return mock
 
 
 def setup_filtered(mocker: MockerFixture, return_value=...) -> MagicMock:
-    mock = mocker.patch(
-        "plugins.user.sources_monitoring.new_message.get_filter_id_or_none"
-    )
+    mock = mocker.patch("plugins.user.sources_monitoring.new_message.get_filter_id_or_none")
     set_return_value(mock, return_value)
     return mock
 
@@ -86,9 +82,10 @@ def history_new_message_asserts(
     filter_id: int = None,
 ) -> None:
     assert history.source_id is input_source.id
+    assert history.source_media_group_id == (
+        str(input_message.grouped_id) if input_message.grouped_id is not None else None
+    )
     assert history.source_message_id is input_message.id
-    # Telethon: grouped_id (был media_group_id)
-    assert history.source_media_group_id is input_message.grouped_id
 
     # Telethon: forward origin через get_fwd_origin() — None если message.fwd_from is None
     assert history.source_forward_from_chat_id is None
@@ -111,5 +108,8 @@ def history_with_category_asserts(
     assert history.category_message_rewritten is input_source.is_rewrite
     assert history.category_message_id is mock_category_msg.id
     # Telethon: grouped_id (был media_group_id)
-    assert history.category_media_group_id is mock_category_msg.grouped_id
+    assert history.category_media_group_id == (
+        str(mock_category_msg.grouped_id) if mock_category_msg.grouped_id is not None else None
+    )
+
     assert "category" in history.data["first_message"]
