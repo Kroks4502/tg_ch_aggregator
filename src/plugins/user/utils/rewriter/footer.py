@@ -37,7 +37,6 @@ class FooterController(AbstractItemController):
         self._include_text_to_message()
 
     def _cut_text(self, length: int, cropped_text: str = ""):
-        # tg_slice заменяет pyrogram Str(text)[:length] — корректный UTF-16 срез
         self._set_text(tg_slice(self._get_text(), length) + cropped_text)
         self._set_entities([e for e in self._get_entities() if e.offset + e.length < length])
 

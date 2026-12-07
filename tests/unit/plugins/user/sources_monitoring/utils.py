@@ -29,10 +29,7 @@ def setup_filtered(mocker: MockerFixture, return_value=...):
 
 
 def setup_json_loads(mocker, return_value=...):
-    """
-    Патчим tl_message_to_dict в обоих хендлерах (Telethon-версия).
-    Ранее патчил json.loads в pyrogram-версии.
-    """
+    """Подменяет tl_message_to_dict в обработчиках новых и изменённых сообщений."""
     mocks = []
     for target in [
         "plugins.user.sources_monitoring.new_message.tl_message_to_dict",

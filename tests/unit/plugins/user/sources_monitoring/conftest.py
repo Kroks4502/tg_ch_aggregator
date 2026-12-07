@@ -13,7 +13,6 @@ def configure():
 @pytest.fixture()
 def client():
     mock_client = Mock(name="client")
-    # Telethon: send_read_acknowledge (заменяет pyrogram's read_chat_history)
     mock_client.send_read_acknowledge = AsyncMock()
     return mock_client
 

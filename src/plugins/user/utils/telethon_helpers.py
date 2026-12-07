@@ -4,9 +4,6 @@
 Весь Telethon-специфичный код — маппинг атрибутов сообщений, отправка медиа-групп
 с сохранением entities, копирование сообщений — сосредоточен здесь, чтобы
 хендлеры и утилиты (cleanup, rewriter) не зависели напрямую от Telethon API.
-
-Используется начиная с этапа 2 миграции (PR-6), когда pyrogram userbot заменяется
-на Telethon. В PR-5 файл только создаётся без подключения к основному коду.
 """
 
 import json
@@ -122,7 +119,7 @@ def get_fwd_origin(message) -> tuple[int, int] | None:
 
 def get_fwd_from_name(message) -> str | None:
     """
-    Имя отправителя при пересылке (аналог message.forward_sender_name в pyrogram).
+    Имя отправителя при пересылке.
 
     Используется, когда пользователь скрыл свой ID в настройках приватности.
     """
@@ -146,7 +143,6 @@ async def copy_message(
 ) -> object:
     """
     Скопировать сообщение без заголовка «Переслано из».
-    Аналог pyrogram's message.copy(chat_id).
 
     Для текстовых сообщений — send_message с formatting_entities.
     Для медиа — send_file с formatting_entities (caption_entities).
@@ -219,7 +215,6 @@ async def forward_messages(
 ) -> list:
     """
     Переслать список сообщений с заголовком «Переслано из».
-    Аналог pyrogram's client.forward_messages(...).
 
     :return: Список пересланных сообщений Telethon.
     """
@@ -241,7 +236,6 @@ def _get_album_input_media(message):
     Преобразовать медиа сообщения в InputMedia для SendMultiMedia.
 
     Сохраняет spoiler-атрибут (если есть).
-    Аналог логики в pyrogram_fork/send_media_group.py.
     """
     media = message.media
     if media is None:
@@ -275,8 +269,7 @@ async def send_album_with_entities(
     """
     Отправить медиа-группу с сохранением entities (caption_entities) для каждого сообщения.
 
-    Использует низкоуровневый SendMultiMediaRequest — аналог
-    pyrogram_fork/send_media_group.py:SendMediaGroup.send_media_group.
+    Использует низкоуровневый SendMultiMediaRequest.
 
     :param client: TelegramClient (userbot).
     :param target_chat_id: Чат-получатель.
@@ -333,7 +326,6 @@ async def edit_message_with_entities(
     """
     Отредактировать текст/подпись сообщения с сохранением entities.
 
-    Аналог pyrogram_fork/edit_media_message.py:EditMessageMedia.edit_message_media.
     Использует низкоуровневый EditMessageRequest.
 
     :param client: TelegramClient (userbot).

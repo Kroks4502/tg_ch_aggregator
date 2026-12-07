@@ -96,6 +96,4 @@ def configure_logging():
 
     if DEVELOP_MODE:
         logging.getLogger().setLevel(logging.DEBUG)
-        logging.getLogger("peewee").setLevel(logging.DEBUG)
-        logging.getLogger("pyrogram").setLevel(logging.INFO)
         logging.getLogger("apscheduler").setLevel(logging.DEBUG)
