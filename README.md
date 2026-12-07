@@ -23,11 +23,8 @@ Create your own news feeds from Telegram channels!
 
 ### Prerequisites
 
-- Docker 24.0.0 or higher
-- Docker Compose 2.25.0 or higher
-- PostgreSQL 14 or higher
-- Python 3.14 or higher
-- Telethon 1.36+
+- Docker 24.0.0 or higher, Docker Compose 2.25.0 or higher, and `make`
+- `uv` and Python 3.14 or higher for local lint and pre-commit checks
 - Telegram API credentials
 
 ### Telegram App Setup
@@ -38,63 +35,46 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
 
 ### Quick Start Development
 
-1. **Clone the Repository**
+Run these commands from the repository root. On the first setup, copy the environment template:
 
-   ```bash
-   git clone https://github.com/Kroks4502/tg_ch_aggregator.git
-   cd tg_ch_aggregator
-   ```
+```bash
+cp .env.template .env
+```
 
-2. **Configure Environment Variables**
+If `.env` already exists, edit it in place. Fill in `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_BOT_TOKEN`.
+Keep `POSTGRES_HOST=postgres` and `POSTGRES_PORT=5432` for the PostgreSQL service in development Compose. Use a
+separate bot token if production is already polling Telegram.
 
-   Create a [.env](.env.template) file in the root directory with the following content:
+**Bot menus and commands.** Set `DEVELOP_MODE=bot` in `.env` and run:
 
-   ```env
-   # Telegram API credentials
-   TELEGRAM_API_ID=
-   TELEGRAM_API_HASH=
-   TELEGRAM_BOT_TOKEN=
-   
-   # PostgreSQL credentials
-   POSTGRES_DB=tgbot
-   POSTGRES_USER=tgbot
-   POSTGRES_PASSWORD=tgbot
-   POSTGRES_HOST=postgres
-   POSTGRES_PORT=5432
+```bash
+make start
+```
 
-   # Development mode for expand logs
-   # Set to 1 for only expand logs
-   # Set to "bot" for start bot only (without user client)
-   # Empty value for production
-   DEVELOP_MODE=
+This mode runs without a Telethon session and skips userbot and scheduler tasks.
 
-   # Optional. Rows in message_history older than this many months are purged nightly (scheduler).
-   # Default 6, minimum 1. Omit to use the default.
-   # MESSAGE_HISTORY_RETENTION_MONTHS=6
+**Full aggregator.** Set `DEVELOP_MODE=1` in `.env`. On the first run, or if `sessions/telethon-user.session`
+is missing, create a session. Enter your phone number, Telegram confirmation code, and two-step verification
+password if enabled.
 
-   # Integration tests credentials
-   # Bot should be added to channels as administrator
-   # Recommended not to use the same bot as the main bot, because it can cause throttling
-   TEST_TELEGRAM_BOT_TOKEN=
-   TEST_TELEGRAM_SOURCE_CHANNEL_ID=
-   TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID=
-   ```
+```bash
+make create-session
+make start
+```
 
-3. **Create the Telegram user session (this will be interactive)**
+In both modes, `make start` builds the backend, starts PostgreSQL, and applies database migrations during startup.
+To watch backend logs, run:
 
-   - Enter User phone number
-   - Enter confirmation code
-   - Enter two-step verification password (if it's enabled)
+```bash
+docker compose --env-file .env -f docker/docker-compose.dev.yml logs -f backend
+```
 
-   ```shell
-   ./docker/docker-run.dev.sh create_sessions
-   ```
-
-4. **Start the main application**
-
-   ```shell
-   ./docker/docker-run.dev.sh start
-   ```
+| Command | Purpose |
+| --- | --- |
+| `make` | List available targets |
+| `make stop` | Stop development containers and keep their data |
+| `make lint` | Run Ruff lint and formatting checks |
+| `make pre-commit` | Run the configured hooks on all tracked files. Hooks may apply fixes. |
 
 ### Deployment
 
