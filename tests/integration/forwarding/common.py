@@ -18,7 +18,7 @@ async def last_update_id(bot: Bot) -> int:
 async def aggregator_header_title(bot: Bot, channel_id: int) -> str:
     """Получаем имя источника, чтобы посчитать смещение для сущностей."""
     channel_name = (await bot.get_chat(channel_id)).title
-    return f"{SRC_TEXT_TMPL.format(channel_name)}\n"
+    return SRC_TEXT_TMPL.format(channel_name)
 
 
 def aggregator_message_link(message: Message) -> str:
@@ -38,8 +38,8 @@ async def wait_for_message(
     check: Callable[[Message], bool],
     timeout: float = MESSAGE_TIMEOUT,
 ) -> Message:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         updates = await bot.get_updates(
             offset=offset,
             timeout=2,
@@ -60,8 +60,8 @@ async def wait_for_edited_message(
     check: Callable[[Message], bool],
     timeout: float = MESSAGE_TIMEOUT,
 ) -> Message:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         updates = await bot.get_updates(
             offset=offset,
             timeout=2,

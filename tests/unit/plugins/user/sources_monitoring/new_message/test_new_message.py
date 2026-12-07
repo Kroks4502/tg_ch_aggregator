@@ -112,3 +112,36 @@ async def test_commit_failure_after_send_leaves_reservation_and_blocks_retry(moc
 
     publish.assert_awaited_once()
     client.send_read_acknowledge.assert_not_awaited()
+
+
+async def test_native_poll_is_forwarded_and_tracked_in_rewrite_mode(mocker, client, message):
+    from telethon.types import MessageMediaPoll
+
+    from plugins.user.sources_monitoring import new_message as monitoring
+
+    source = setup_source(mocker)
+    source.is_rewrite = True
+    message.media = MessageMediaPoll(poll=Mock(), results=Mock())
+    message.message = ""
+    setup_repeated(mocker, None)
+    setup_filtered(mocker, None)
+    setup_check_regex_alert(mocker)
+    history_save = setup_history_save(mocker)
+    published = Mock(id=42, grouped_id=None, date=None, edit_date=None, media=message.media, message="")
+    forward = mocker.patch.object(monitoring, "forward_messages", return_value=[published])
+    copy = mocker.patch.object(monitoring, "copy_message")
+
+    await new_message(client=client, message=message)
+
+    forward.assert_awaited_once_with(
+        client,
+        target_chat_id=source.category_id,
+        source_chat_id=message.chat_id,
+        message_ids=[message.id],
+        disable_notification=False,
+    )
+    copy.assert_not_awaited()
+    history = history_save.call_args.args[0]
+    assert history.category_message_id == 42
+    assert history.category_message_rewritten is False
+    client.send_read_acknowledge.assert_awaited_once_with(message.chat_id, max_id=message.id)

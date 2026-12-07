@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from telethon import TelegramClient, types
 
-from plugins.user.utils.telethon_helpers import copy_message, send_album_with_entities, set_msg_text
+from plugins.user.utils.telethon_helpers import copy_message, send_album_with_entities, set_msg_text, tl_message_to_dict
 
 
 @pytest.mark.asyncio
@@ -59,3 +59,37 @@ async def test_album_response_maps_each_item_in_request_order(mocker):
     sent = await send_album_with_entities(client, -1000000000123, messages)
 
     assert [(message.id, message.message) for message in sent] == [(10, "First"), (11, "Second")]
+
+
+async def test_copy_preserves_formatted_quote(mocker):
+    class ReplyClient(TelegramClient):
+        async def __call__(self, request):
+            assert request.reply_to.reply_to_msg_id == 42
+            assert request.reply_to.quote_text == "quote"
+            assert request.reply_to.quote_entities == [types.MessageEntityBold(0, 5)]
+            return "updates"
+
+    client = ReplyClient(None, 1, "test")
+    peer = types.InputPeerChannel(123, 456)
+    mocker.patch.object(client, "get_input_entity", return_value=peer)
+    mocker.patch.object(client, "_get_response_message", return_value="published")
+    message = types.Message(id=1, peer_id=types.PeerChannel(123), message="reply")
+    reply = types.InputReplyToMessage(42, quote_text="quote", quote_entities=[types.MessageEntityBold(0, 5)])
+
+    assert await copy_message(client, -1000000000123, message, reply_to=reply) == "published"
+
+
+def test_history_snapshot_includes_entities_and_reply_metadata():
+    message = types.Message(
+        id=1,
+        peer_id=types.PeerChannel(123),
+        message="reply",
+        entities=[types.MessageEntityBold(0, 5)],
+        reply_to=types.MessageReplyHeader(reply_to_msg_id=42),
+    )
+
+    snapshot = tl_message_to_dict(message)
+
+    assert snapshot["text"] == "reply"
+    assert snapshot["entities"][0]["length"] == 5
+    assert snapshot["reply_to"]["reply_to_msg_id"] == 42

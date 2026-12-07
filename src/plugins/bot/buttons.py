@@ -9,7 +9,7 @@ CLEANUPS_BTN = ButtonData(title="🧹 Очистка", path="cl")
 ALERT_RULES_BTN = ButtonData(title="🔔 Уведомления", path="r")
 MESSAGES_HISTORIES_BTN = ButtonData(title="📖 Сообщения", path="mh")
 STATISTICS_BTN = ButtonData(title="📊 Статистика", path="stat")
-CHECK_POST_BTN = ButtonData(title="🚧 Проверить пост", path=":check_post")
+CHECK_POST_BTN = ButtonData(title="🔎 Проверить пост", path=":check_post")
 OPTIONS_BTN = ButtonData(title="🛠 Настройки", path="o")
 
 FILTERS_HISTORIES_BTN = ButtonData(title="📙 История фильтрации", path="fh")

@@ -6,7 +6,7 @@ import logging
 
 from async_lru import alru_cache
 from sqlalchemy import select
-from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
+from telethon.tl.types import InputReplyToMessage, MessageMediaDocument, MessageMediaPhoto, MessageReplyHeader
 
 from db import AsyncSessionLocal
 from models import MessageHistory, Source
@@ -181,29 +181,37 @@ def is_media_message_with_caption(operation: Operation, message) -> bool:
     raise MessageMediaWithoutCaptionError(operation=operation, message=message)
 
 
-async def get_reply_to(message) -> int | None:
-    """
-    Получить ID сообщения в категории, на которое нужно ответить.
-
-    Если сообщение-источник было ответом на другое сообщение, ищем его
-    соответствие в MessageHistory → возвращаем category_message_id.
-    """
-    if not message.reply_to:
+async def get_reply_to(client, message, category_id: int) -> InputReplyToMessage | None:
+    header = message.reply_to
+    if not isinstance(header, MessageReplyHeader) or not header.reply_to_msg_id:
         return None
 
-    reply_msg_id = message.reply_to.reply_to_msg_id
-    if not reply_msg_id:
-        return None
-
-    async with AsyncSessionLocal() as session:
-        return await session.scalar(
-            select(MessageHistory.category_message_id).where(
-                MessageHistory.source_id == message.chat_id,
-                MessageHistory.source_message_id == reply_msg_id,
-                MessageHistory.category_message_id.isnot(None),
-                MessageHistory.deleted_at.is_(None),
+    source_peer = header.reply_to_peer_id or message.peer_id
+    mapped_id = None
+    if not header.reply_to_peer_id or source_peer == message.peer_id:
+        async with AsyncSessionLocal() as session:
+            mapped_id = await session.scalar(
+                select(MessageHistory.category_message_id).where(
+                    MessageHistory.source_id == message.chat_id,
+                    MessageHistory.source_message_id == header.reply_to_msg_id,
+                    MessageHistory.category_id == category_id,
+                    MessageHistory.category_message_id.is_not(None),
+                    MessageHistory.deleted_at.is_(None),
+                )
             )
-        )
+
+    try:
+        reply_peer = None if mapped_id else await client.get_input_entity(source_peer)
+    except ValueError:
+        return None
+
+    return InputReplyToMessage(
+        reply_to_msg_id=mapped_id or header.reply_to_msg_id,
+        reply_to_peer_id=reply_peer,
+        quote_text=header.quote_text,
+        quote_entities=header.quote_entities,
+        quote_offset=None if mapped_id else header.quote_offset,
+    )
 
 
 # ---------------------------------------------------------------------------

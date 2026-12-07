@@ -46,5 +46,5 @@ def is_valid_pattern(pattern: str) -> None:
 
 def is_channel(entity) -> None:
     """Проверить, что сущность является Telegram-каналом (не группой и не пользователем)."""
-    if not isinstance(entity, Channel):
+    if not isinstance(entity, Channel) or not entity.broadcast:
         raise ValueError(ERROR_NOT_CHANNEL)

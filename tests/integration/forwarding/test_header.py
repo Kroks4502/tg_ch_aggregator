@@ -1,6 +1,8 @@
 import pytest
 from aiogram import Bot
 
+from plugins.user.utils.text_length import tg_len
+
 from .common import (
     aggregator_header_title,
     aggregator_message_link,
@@ -30,16 +32,15 @@ async def test_aggregator_message_header(
     header = await aggregator_header_title(bot, source_channel)
     link = aggregator_message_link(message)
 
-    assert forwarded.text == f"{header}\n{text}"
+    assert forwarded.text == f"{header}\n\n{text}"
 
     assert forwarded.entities is not None
     assert len(forwarded.entities) == 2
 
-    assert forwarded.entities[0].type == "text_link"
-    assert forwarded.entities[0].offset == 0
-    assert forwarded.entities[0].length == len(header)
-    assert forwarded.entities[0].url == link
+    by_type = {entity.type: entity for entity in forwarded.entities}
+    assert by_type["text_link"].offset == 0
+    assert by_type["text_link"].length == tg_len(header)
+    assert by_type["text_link"].url == link
 
-    assert forwarded.entities[1].type == "bold"
-    assert forwarded.entities[1].offset == 0
-    assert forwarded.entities[1].length == len(header)
+    assert by_type["bold"].offset == 0
+    assert by_type["bold"].length == tg_len(header)

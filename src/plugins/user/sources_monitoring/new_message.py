@@ -1,7 +1,10 @@
+import asyncio
 import logging
+from weakref import WeakValueDictionary
 
 from sqlalchemy import and_, or_, select
 from telethon import errors as telethon_errors
+from telethon.types import MessageMediaPoll
 
 from alerts.regex_rule import check_message_by_regex_alert_rule
 from common.db_json_fields import PENDING_PUBLICATION
@@ -45,6 +48,7 @@ from plugins.user.utils.telethon_helpers import (
 NEW = Operation.NEW
 
 log = logging.getLogger(__name__)
+_category_publication_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
 # Alias для обратной совместимости с тестами и processing_unread_messages_job
@@ -148,29 +152,31 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             raise
         reserved = True
 
-        if not is_album:
-            category_messages = [await new_one_message(client, first_msg, source)]
-            log.info(
-                "Источник %s отправил сообщение %s → категория %s",
-                first_msg.chat_id,
-                first_msg.id,
-                source.category_id,
-            )
-        else:
-            category_messages = await new_media_group_messages(client, source_messages, source)
-            log.info(
-                "Источник %s медиа-группа %s → категория %s (%d сообщений)",
-                first_msg.chat_id,
-                first_msg.grouped_id,
-                source.category_id,
-                len(source_messages),
-            )
+        # Concurrent Telegram sends can interleave the message IDs of separate albums.
+        async with _category_publication_locks.setdefault(source.category_id, asyncio.Lock()):
+            if not is_album:
+                category_messages = [await new_one_message(client, first_msg, source)]
+                log.info(
+                    "Источник %s отправил сообщение %s → категория %s",
+                    first_msg.chat_id,
+                    first_msg.id,
+                    source.category_id,
+                )
+            else:
+                category_messages = await new_media_group_messages(client, source_messages, source)
+                log.info(
+                    "Источник %s медиа-группа %s → категория %s (%d сообщений)",
+                    first_msg.chat_id,
+                    first_msg.grouped_id,
+                    source.category_id,
+                    len(source_messages),
+                )
 
         for src_msg, cat_msg in zip(source_messages, category_messages):
             if cat_msg is None:
                 continue
             history_obj = history[src_msg.id]
-            history_obj.category_message_rewritten = source.is_rewrite
+            history_obj.category_message_rewritten = _should_rewrite(src_msg, source)
             history_obj.category_message_id = cat_msg.id
             history_obj.category_media_group_id = str(cat_msg.grouped_id) if cat_msg.grouped_id is not None else None
             history_obj.data = {
@@ -299,11 +305,16 @@ async def get_repeated_history_id_or_none(message) -> int | None:
     return history_id
 
 
+def _should_rewrite(message, source: Source) -> bool:
+    # Forward the native poll because Telegram polls cannot carry the rewrite header.
+    return False if isinstance(message.media, MessageMediaPoll) else source.is_rewrite
+
+
 async def new_one_message(client, message, source: Source, disable_notification: bool = False):
     """
     Переслать или перепечатать одиночное сообщение в категорию.
     """
-    if not source.is_rewrite:
+    if not _should_rewrite(message, source):
         result = await forward_messages(
             client,
             target_chat_id=source.category_id,
@@ -323,13 +334,13 @@ async def new_one_message(client, message, source: Source, disable_notification:
     await add_header(client, source=source, message=message)
     cut_long_message(message=message)
 
-    reply_to_id = await get_reply_to(message)
+    reply_to = await get_reply_to(client, message, source.category_id)
 
     return await copy_message(
         client,
         target_chat_id=source.category_id,
         message=message,
-        reply_to=reply_to_id,
+        reply_to=reply_to,
         disable_notification=disable_notification,
     )
 

@@ -12,7 +12,7 @@ SOURCE_TEXT = "для источника"
 
 # ACTION
 
-ACTION_ENTER_SOURCE_LINK = "Введи публичное имя канала или частную ссылку"
+ACTION_ENTER_SOURCE_LINK = "Введи имя, ID или ссылку на канал либо перешли пост из него"
 ACTION_ENTER_SOURCE_ALIAS = "Введи псевдоним"
 
 # QUESTION
