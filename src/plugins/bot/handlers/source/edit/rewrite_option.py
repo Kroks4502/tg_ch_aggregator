@@ -1,7 +1,7 @@
 from aiogram.types import CallbackQuery
 from sqlalchemy import select
 
-from clients import telethon_user_client
+from clients import get_user_client
 from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router
@@ -25,7 +25,7 @@ async def set_rewrite(menu: Menu, callback_query: CallbackQuery):
         source_obj.is_rewrite = True
         mode = "пересылки"
         try:
-            entity = await telethon_user_client.get_entity(source_id)
+            entity = await get_user_client().get_entity(source_id)
             if getattr(entity, "noforwards", False):
                 mode += ", но канал запрещает пересылку сообщений! ⚠"
         except Exception:

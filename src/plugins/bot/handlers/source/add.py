@@ -7,7 +7,7 @@ from telethon.errors import UserAlreadyParticipantError
 from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.functions.messages import ImportChatInviteRequest
 
-from clients import telethon_user_client
+from clients import get_user_client
 from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router, validators
@@ -71,11 +71,11 @@ async def _get_channel_entity(message: Message):
             from telethon.tl.functions.messages import CheckChatInviteRequest
 
             hash_val = re.sub(r"https://t\.me/(\+|joinchat/)", "", source_link)
-            invite_info = await telethon_user_client(CheckChatInviteRequest(hash=hash_val))
+            invite_info = await get_user_client()(CheckChatInviteRequest(hash=hash_val))
             return invite_info, source_link
 
         username = re.sub(r"(https://)|((\.|)t\.me(/|))", "", source_link)
-        entity = await telethon_user_client.get_entity(username)
+        entity = await get_user_client().get_entity(username)
         return entity, username
 
     except Exception as e:
@@ -87,10 +87,10 @@ async def _join_to_chat(entity, source_link: str):
     try:
         if re.match(r"https://t\.me/(\+|joinchat/)", source_link):
             hash_val = re.sub(r"https://t\.me/(\+|joinchat/)", "", source_link)
-            result = await telethon_user_client(ImportChatInviteRequest(hash=hash_val))
+            result = await get_user_client()(ImportChatInviteRequest(hash=hash_val))
             return result.chats[0]
 
-        await telethon_user_client(JoinChannelRequest(entity))
+        await get_user_client()(JoinChannelRequest(entity))
         return entity
 
     except UserAlreadyParticipantError:

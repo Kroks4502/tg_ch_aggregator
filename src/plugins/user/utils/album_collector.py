@@ -33,6 +33,16 @@ class AlbumCollector:
         self._buffers: dict[tuple[int, int], list[Any]] = {}
         # (chat_id, grouped_id) → задача сброса буфера
         self._tasks: dict[tuple[int, int], asyncio.Task] = {}
+        self._pending: set[asyncio.Task] = set()
+        self._closed = False
+
+    async def close(self) -> None:
+        self._closed = True
+        for task in self._pending:
+            task.cancel()
+        await asyncio.gather(*self._pending, return_exceptions=True)
+        self._tasks.clear()
+        self._buffers.clear()
 
     async def add(
         self,
@@ -50,6 +60,8 @@ class AlbumCollector:
         :param callback: Async callable(messages: list) — вызывается, когда
                          буфер сброшен (таймаут истёк без новых сообщений группы).
         """
+        if self._closed:
+            return
         key = (chat_id, grouped_id)
         self._buffers.setdefault(key, []).append(message)
 
@@ -84,4 +96,7 @@ class AlbumCollector:
                     chat_id,
                 )
 
-        self._tasks[key] = asyncio.create_task(_flush())
+        task = asyncio.create_task(_flush())
+        self._tasks[key] = task
+        self._pending.add(task)
+        task.add_done_callback(self._pending.discard)

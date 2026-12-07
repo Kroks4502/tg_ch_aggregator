@@ -9,7 +9,7 @@ from plugins.bot.menu import Menu
 @router.page(path=CATEGORY_CALLBACK_DATA.format(category_id=r"-\d+"))
 async def detail_category(menu: Menu):
     category_id = menu.path.get_value("c")
-    if menu.is_admin_user():
+    if await menu.is_admin_user():
         menu.add_button.row_edit_delete()
 
     menu.add_button.sources(category_id=category_id)

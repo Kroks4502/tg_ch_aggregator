@@ -4,12 +4,15 @@ from sqlalchemy import and_, or_, select
 from telethon import errors as telethon_errors
 
 from alerts.regex_rule import check_message_by_regex_alert_rule
+from common.db_json_fields import PENDING_PUBLICATION
 from common.notifier_registry import get_user_error_notifier
 from db import AsyncSessionLocal
 from models import MessageHistory, Source
 from plugins.user.exceptions import (
     MessageBadRequestError,
     MessageBaseError,
+    MessageBlockedByIdError,
+    MessageBlockedByMediaGroupError,
     MessageCleanedFullyError,
     MessageFilteredError,
     MessageForwardsRestrictedError,
@@ -50,7 +53,7 @@ async def new_message(client, message) -> None:
     await handle_new_messages(client, [message])
 
 
-async def on_new_message(event):
+async def on_new_message(event, album_collector):
     """
     Telethon event handler для новых сообщений из источников.
     Регистрируется в main.py через client.add_event_handler.
@@ -63,8 +66,6 @@ async def on_new_message(event):
 
     # Медиа-группы собираются буфером, одиночные — сразу
     if message.grouped_id is not None:
-        from clients import album_collector
-
         await album_collector.add(
             chat_id=message.chat_id,
             grouped_id=message.grouped_id,
@@ -97,6 +98,8 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     history: dict[int, MessageHistory] = {}
     published = []
     exc = None
+    reserved = False
+    finished = False
     try:
         blocked = set_blocking(
             operation=NEW,
@@ -135,6 +138,16 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         if filtered:
             raise MessageFilteredError(operation=NEW, message=first_msg)
 
+        for history_obj in history.values():
+            history_obj.data = {**history_obj.data, PENDING_PUBLICATION: True}
+        try:
+            await _save_history(history.values())
+        except BaseException:
+            # A lost commit response may have left the reservation in PostgreSQL.
+            history.clear()
+            raise
+        reserved = True
+
         if not is_album:
             category_messages = [await new_one_message(client, first_msg, source)]
             log.info(
@@ -154,14 +167,26 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             )
 
         for src_msg, cat_msg in zip(source_messages, category_messages):
+            if cat_msg is None:
+                continue
             history_obj = history[src_msg.id]
             history_obj.category_message_rewritten = source.is_rewrite
             history_obj.category_message_id = cat_msg.id
             history_obj.category_media_group_id = str(cat_msg.grouped_id) if cat_msg.grouped_id is not None else None
-            history_obj.data["first_message"]["category"] = tl_message_to_dict(cat_msg)
+            history_obj.data = {
+                **history_obj.data,
+                "first_message": {**history_obj.data["first_message"], "category": tl_message_to_dict(cat_msg)},
+            }
 
             published.append(cat_msg)
 
+        finished = len(published) == len(source_messages)
+    except _PublicationPendingError:
+        history.clear()
+        log.warning("Publication needs reconciliation for source %s message %s", first_msg.chat_id, first_msg.id)
+        return
+    except (MessageBlockedByIdError, MessageBlockedByMediaGroupError):
+        return
     except MessageBaseError as e:
         exc = e
     except telethon_errors.MessageIdInvalidError as error:
@@ -178,36 +203,57 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     except telethon_errors.BadRequestError as error:
         exc = MessageBadRequestError(operation=NEW, message=first_msg, error=error)
     except Exception as error:
+        if not history:
+            raise
         exc = MessageUnknownError(operation=NEW, message=first_msg, error=error)
     finally:
-        if exc:
-            for history_obj in history.values():
-                history_obj.data["first_message"]["exception"] = exc.to_dict()
+        known_failure = exc is not None and not isinstance(exc, MessageUnknownError)
+        for history_obj in history.values():
+            data = history_obj.data.copy()
+            if history_obj.category_message_id is not None or known_failure:
+                data.pop(PENDING_PUBLICATION, None)
+            if exc:
+                data["first_message"] = {**data["first_message"], "exception": exc.to_dict()}
+            history_obj.data = data
 
         try:
             if history:
-                async with AsyncSessionLocal() as session:
-                    for history_obj in history.values():
-                        session.add(history_obj)
-                    await session.commit()
+                await _save_history(history.values())
+        except Exception:
+            log.exception("Could not finalize publication history for %s/%s", first_msg.chat_id, first_msg.id)
+            raise
         finally:
-            if blocked:
+            if blocked is not None:
                 blocked.remove(value=first_msg.grouped_id or first_msg.id)
 
-        if source_messages:
+        if reserved and not (finished or known_failure):
+            log.error("Publication needs reconciliation for source %s message %s", first_msg.chat_id, first_msg.id)
+
+        if finished or known_failure:
             try:
                 await client.send_read_acknowledge(
                     first_msg.chat_id,
                     max_id=max(m.id for m in source_messages),
                 )
             except Exception:
-                pass
+                log.exception("Could not acknowledge source %s message %s", first_msg.chat_id, first_msg.id)
 
     for message in published:
         try:
-            await check_message_by_regex_alert_rule(category_id=source.category_id, message=message)
+            await check_message_by_regex_alert_rule(category_id=source.category_id, message=tl_message_to_dict(message))
         except Exception:
             log.exception("Не удалось проверить регулярные оповещения для сообщения %s", message.id)
+
+
+class _PublicationPendingError(Exception):
+    pass
+
+
+async def _save_history(items):
+    async with AsyncSessionLocal() as session:
+        for item in items:
+            session.add(item)
+        await session.commit()
 
 
 async def get_repeated_history_id_or_none(message) -> int | None:
@@ -219,9 +265,10 @@ async def get_repeated_history_id_or_none(message) -> int | None:
         source_chat_id = message.chat_id
         source_message_id = message.id
 
+    pending = MessageHistory.data[PENDING_PUBLICATION].as_boolean().is_(True)
     async with AsyncSessionLocal() as session:
-        return await session.scalar(
-            select(MessageHistory.id)
+        result = await session.execute(
+            select(MessageHistory.id, pending)
             .where(
                 or_(
                     and_(
@@ -229,14 +276,27 @@ async def get_repeated_history_id_or_none(message) -> int | None:
                         MessageHistory.source_message_id == source_message_id,
                     ),
                     and_(
+                        MessageHistory.source_id == message.chat_id,
+                        MessageHistory.source_message_id == message.id,
+                    ),
+                    and_(
                         MessageHistory.source_forward_from_chat_id == source_chat_id,
                         MessageHistory.source_forward_from_message_id == source_message_id,
                     ),
                 ),
-                MessageHistory.category_message_id.isnot(None),
+                or_(MessageHistory.category_message_id.isnot(None), pending),
             )
+            .order_by(pending.desc())
             .limit(1)
         )
+        row = result.one_or_none()
+
+    if row is None:
+        return None
+    history_id, publication_pending = row
+    if publication_pending:
+        raise _PublicationPendingError
+    return history_id
 
 
 async def new_one_message(client, message, source: Source, disable_notification: bool = False):

@@ -30,6 +30,7 @@ from plugins.user.utils.telethon_helpers import (
     get_fwd_origin,
     get_message_link,
     msg_entities,
+    msg_has_media,
     msg_text,
 )
 from plugins.user.utils.text_length import tg_len
@@ -97,7 +98,7 @@ def cut_long_message(message) -> None:
     if not text:
         return
 
-    is_media = message.media is not None
+    is_media = msg_has_media(message)
     max_len = TELEGRAM_MAX_CAPTION_LENGTH if is_media else TELEGRAM_MAX_TEXT_LENGTH
 
     if tg_len(text) <= max_len:
@@ -171,7 +172,7 @@ def is_media_message_with_caption(operation: Operation, message) -> bool:
 
     :raise MessageMediaWithoutCaptionError: медиа без поддержки подписи.
     """
-    if message.text:
+    if msg_text(message):
         return False
 
     if isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument)):

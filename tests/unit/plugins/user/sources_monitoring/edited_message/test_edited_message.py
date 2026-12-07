@@ -58,7 +58,7 @@ async def test_edited_message(
     mock_history_obj = mock_session.scalar.return_value
     assert mock_history_obj.edited_at == message.edit_date
     category = mock_history_obj.data["last_message_without_error"]["category"]
-    assert category["text"] == (message.text or None)
+    assert category["text"] == (message.message or None)
     assert category["id"] == mock_history_obj.category_message_id
     mock_session.add.assert_called_once_with(mock_history_obj)
 

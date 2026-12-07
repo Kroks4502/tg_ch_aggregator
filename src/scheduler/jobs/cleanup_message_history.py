@@ -2,6 +2,7 @@ import logging
 
 from sqlalchemy import delete, text
 
+from common.db_json_fields import PENDING_PUBLICATION
 from db import AsyncSessionLocal, get_engine
 from models import MessageHistory
 from settings import MESSAGE_HISTORY_RETENTION_MONTHS
@@ -21,7 +22,8 @@ async def cleanup_message_history_job():
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             delete(MessageHistory).where(
-                MessageHistory.created_at < text("NOW() - (:m * INTERVAL '1 month')").bindparams(m=months)
+                MessageHistory.created_at < text("NOW() - (:m * INTERVAL '1 month')").bindparams(m=months),
+                MessageHistory.data[PENDING_PUBLICATION].as_boolean().is_not(True),
             )
         )
         deleted = result.rowcount

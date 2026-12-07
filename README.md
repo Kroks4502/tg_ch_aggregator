@@ -212,6 +212,18 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
    sudo systemctl restart ssh
    ```
 
+### Recovering an interrupted publication
+
+The backend records a publication before calling Telegram. If the send outcome is uncertain, the logs show
+`Publication needs reconciliation` with the source and message IDs, and automatic retries skip the unresolved
+message or album. Locate the corresponding rows in `message_history` by `source_id` and `source_message_id`.
+Rows awaiting reconciliation have `data.publication_pending` set to `true`.
+
+Check the destination channel before clearing the flag. If Telegram accepted the publication, restore the
+destination message IDs, whether the messages were rewritten, and the destination group ID for album items. If Telegram did not
+publish anything, clear the flag so the next unread-message scan can retry. Verify the source is still unread
+before relying on that scan.
+
 ## Contributing
 
 Contributions are welcome! Please fork the repository and submit a pull request for any improvements or bug fixes.

@@ -4,7 +4,7 @@ from telethon import utils as tl_utils
 from telethon.tl.functions.channels import CreateChannelRequest, EditAdminRequest
 from telethon.tl.types import ChatAdminRights
 
-from clients import telethon_user_client
+from clients import get_user_client
 from db import AsyncSessionLocal
 from models import Category
 from plugins.bot import router, validators
@@ -27,7 +27,7 @@ async def add_category_waiting_input(
 
     bot_me = await bot.me()
 
-    result = await telethon_user_client(
+    result = await get_user_client()(
         CreateChannelRequest(
             title=CATEGORY_NAME_TPL.format(message.text),
             about=f"Создан ботом {bot_me.username}",
@@ -37,8 +37,8 @@ async def add_category_waiting_input(
     new_channel = result.chats[0]
     category_id = tl_utils.get_peer_id(new_channel)
 
-    bot_entity = await telethon_user_client.get_entity(bot_me.id)
-    await telethon_user_client(
+    bot_entity = await get_user_client().get_entity(bot_me.id)
+    await get_user_client()(
         EditAdminRequest(
             channel=new_channel,
             user_id=bot_entity,

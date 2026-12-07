@@ -35,9 +35,9 @@ def msg_text(message) -> str | None:
     Текст сообщения или подпись медиа.
 
     В Telethon и текст, и подпись хранятся в одном поле message.message
-    (доступно как message.text). Возвращает None, если поле пустое.
+    Поле message.text содержит кешированное форматированное представление.
     """
-    return message.text or None
+    return message.message or None
 
 
 def msg_entities(message) -> list | None:
@@ -51,12 +51,11 @@ def msg_entities(message) -> list | None:
 
 def msg_has_media(message) -> bool:
     """
-    True, если сообщение содержит медиа (фото, видео, документ, аудио и т.п.).
-
-    В Telethon признак медиа — message.media is not None.
-    Аналог проверки message.caption is not None в pyrogram.
+    True, если сообщение содержит медиа помимо предпросмотра ссылки.
     """
-    return message.media is not None
+    return message.media is not None and not isinstance(
+        message.media, (_tl_types.MessageMediaWebPage, _tl_types.MessageMediaEmpty)
+    )
 
 
 def set_msg_text(message, text: str | None, entities: list | None) -> None:
@@ -157,7 +156,8 @@ async def copy_message(
         return await client.send_message(
             entity=target_chat_id,
             message=msg_text(message) or "",
-            formatting_entities=msg_entities(message),
+            formatting_entities=msg_entities(message) or [],
+            parse_mode=None,
             link_preview=False,
             silent=disable_notification,
             reply_to=reply_to,
@@ -167,7 +167,8 @@ async def copy_message(
         entity=target_chat_id,
         file=message.media,
         caption=msg_text(message),
-        formatting_entities=msg_entities(message),
+        formatting_entities=msg_entities(message) or [],
+        parse_mode=None,
         silent=disable_notification,
         reply_to=reply_to,
     )
@@ -267,14 +268,8 @@ async def send_album_with_entities(
     )
     result = await client(request)
 
-    # Telethon конвертирует Updates → список Message через _get_response_message
-    sent = client._get_response_message(request, result, peer)
-
-    # _get_response_message возвращает один объект или список
-    if not isinstance(sent, list):
-        sent = [sent] if sent is not None else []
-
-    return sent
+    random_ids = [item.random_id for item in multi_media]
+    return client._get_response_message(random_ids, result, peer)
 
 
 def tl_message_to_dict(message) -> dict:
@@ -288,10 +283,10 @@ def tl_message_to_dict(message) -> dict:
         "id": message.id,
         "date": message.date.isoformat() if message.date else None,
         "edit_date": message.edit_date.isoformat() if getattr(message, "edit_date", None) else None,
-        "text": message.text or None,
+        "text": msg_text(message),
         "chat_id": getattr(message, "chat_id", None),
         "grouped_id": getattr(message, "grouped_id", None),
-        "is_media": message.media is not None if hasattr(message, "media") else False,
+        "is_media": msg_has_media(message),
     }
 
 

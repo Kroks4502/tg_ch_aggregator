@@ -1,7 +1,8 @@
+import logging
+
 from aiogram.types import Message
 
-from db import AsyncSessionLocal
-from models import AlertRule
+from alerts.rules import RuleSchedulingError, create_counter_rule
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.common.constants import (
     ACTION_ENTER_THRESHOLD,
@@ -17,7 +18,7 @@ from plugins.bot.handlers.alert_rules.common.utils import (
     get_dialog_text,
 )
 from plugins.bot.menu import Menu
-from scheduler.jobs.alerts import add_evaluation_counter_rule_job
+from scheduler.jobs.alerts import add_evaluation_counter_rule_job, remove_evaluation_counter_rule_job
 
 
 @router.page(path=r"/r/:add/counter/")
@@ -85,22 +86,17 @@ async def add_counter_alert_rule(
     except ValueError:
         raise ValueError(ERROR_INVALID_THRESHOLD)
 
-    async with AsyncSessionLocal() as session:
-        rule_obj = AlertRule(
+    try:
+        rule_obj = await create_counter_rule(
             user_id=message.from_user.id,
             category_id=category_id,
-            type="counter",
-            config=dict(
-                job_interval=job_interval,
-                count_interval=count_interval,
-                threshold=threshold,
-            ),
+            config=dict(job_interval=job_interval, count_interval=count_interval, threshold=threshold),
+            schedule=add_evaluation_counter_rule_job,
+            unschedule=remove_evaluation_counter_rule_job,
         )
-        session.add(rule_obj)
-        await session.commit()
-        await session.refresh(rule_obj)
-
-    add_evaluation_counter_rule_job(alert_rule=rule_obj)
+    except RuleSchedulingError:
+        logging.exception("Counter rule scheduling failed")
+        raise ValueError("Не удалось запланировать правило. Попробуйте ещё раз.") from None
 
     return await get_alert_rule_menu_success_text(
         title=NEW_ALERT_RULE_TITLE,

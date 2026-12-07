@@ -3,7 +3,6 @@ import logging
 from sqlalchemy import select
 from telethon.types import MessageService
 
-from clients import telethon_user_client
 from db import AsyncSessionLocal
 from models import Source
 from plugins.user.sources_monitoring.new_message import handle_new_messages
@@ -12,10 +11,10 @@ from plugins.user.sources_monitoring.service_message import on_service_message
 logger = logging.getLogger(__name__)
 
 
-async def processing_unread_messages_job():
+async def processing_unread_messages_job(telethon_user_client):
     """Обработка непрочитанных сообщений UserBot."""
     logger.debug("Starting job...")
-    groups = await _get_unread_message_groups()
+    groups = await _get_unread_message_groups(telethon_user_client)
     logger.info("Found %d message groups (singles + albums)", len(groups))
     for messages in groups:
         logger.debug("Processing group of %d message(s), first id=%s", len(messages), messages[0].id)
@@ -26,7 +25,7 @@ async def processing_unread_messages_job():
     logger.debug("Job completed")
 
 
-async def _get_unread_message_groups() -> list[list]:
+async def _get_unread_message_groups(telethon_user_client) -> list[list]:
     """
     Получить непрочитанные сообщения из источников, сгруппированные по альбомам.
 

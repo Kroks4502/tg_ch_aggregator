@@ -7,25 +7,17 @@ class ChatsLocks:
         self.__name = name
 
     def get(self, key):
-        if key not in self.__chats:
-            self.__chats[key] = set()
-            self.__optimize()
-        return MessagesLocks(self.__name, key, self.__chats[key])
-
-    def __optimize(self):
-        if len(self.__chats) > 5:
-            oldest_key = next(iter(self.__chats))
-            self.__chats.pop(oldest_key, None)
+        return MessagesLocks(self.__name, key, self.__chats)
 
     def __str__(self):
         return str(self.__chats)
 
 
 class MessagesLocks:
-    def __init__(self, name: str, chat_id, chat: set):
+    def __init__(self, name: str, chat_id, chats: dict):
         self.__name = name
         self.__chat_id = chat_id
-        self.__chat = chat
+        self.__chats = chats
 
     def add(self, value):
         logging.info(
@@ -34,7 +26,7 @@ class MessagesLocks:
             self.__chat_id,
             value,
         )
-        self.__chat.add(value)
+        self.__chats.setdefault(self.__chat_id, set()).add(value)
 
     def remove(self, value):
         try:
@@ -44,21 +36,24 @@ class MessagesLocks:
                 self.__chat_id,
                 value,
             )
-            self.__chat.remove(value)
+            chat = self.__chats[self.__chat_id]
+            chat.remove(value)
+            if not chat:
+                del self.__chats[self.__chat_id]
         except KeyError:
             logging.warning(
                 ("Не удалось снять блокировку %s для чата %s со значением %s. Текущие блокировки: %s"),
                 self.__name,
                 self.__chat_id,
                 value,
-                self.__chat,
+                self.__chats.get(self.__chat_id, set()),
             )
 
     def contains(self, key) -> bool:
-        return key in self.__chat
+        return key in self.__chats.get(self.__chat_id, ())
 
     def __len__(self):
-        return len(self.__chat)
+        return len(self.__chats.get(self.__chat_id, ()))
 
     def __str__(self):
-        return str(self.__chat)
+        return str(self.__chats.get(self.__chat_id, set()))
