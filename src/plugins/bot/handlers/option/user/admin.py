@@ -7,6 +7,7 @@ from plugins.bot.handlers.option.user.common.constants import (
 )
 from plugins.bot.handlers.option.user.common.utils import get_user_menu_success_text
 from plugins.bot.menu import Menu
+from plugins.bot.middlewares.admin import invalidate_admin_cache
 
 
 @router.page(path=r"/u/\d+/(promote|demote)/", send_to_admins=True)
@@ -23,6 +24,8 @@ async def promote_demote_user(menu: Menu):
             action = ACTION_DEMOTE_USER
         session.add(user_obj)
         await session.commit()
+
+    invalidate_admin_cache(user_id)
 
     return await get_user_menu_success_text(
         user_id=user_id,

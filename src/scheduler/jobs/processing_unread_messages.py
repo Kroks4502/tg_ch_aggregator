@@ -34,7 +34,7 @@ async def _get_unread_message_groups() -> list[list]:
         rows = await session.scalars(select(Source.id).where(Source.is_deleted.is_(False)))
         sources_ids: set[int] = set(rows.all())
 
-    albums: dict[int, list] = {}
+    albums: dict[tuple[int, int], list] = {}
     singles: list[list] = []
 
     async for dialog in telethon_user_client.iter_dialogs():
@@ -46,7 +46,7 @@ async def _get_unread_message_groups() -> list[list]:
             if not msg.grouped_id:
                 singles.append([msg])
             else:
-                albums.setdefault(msg.grouped_id, []).append(msg)
+                albums.setdefault((msg.chat_id, msg.grouped_id), []).append(msg)
 
     album_groups = [sorted(msgs, key=lambda m: m.id) for msgs in albums.values()]
     all_groups = singles + album_groups
