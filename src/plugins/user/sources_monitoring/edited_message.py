@@ -112,34 +112,22 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             elif not history_obj.category_media_group_id or not await _is_text_in_mediagroup(history_obj):
                 await add_header(client, source=source, message=message)
 
-            if is_media:
-                await edit_message_with_entities(
-                    client,
-                    chat_id=history_obj.category_id,
-                    msg_id=history_obj.category_message_id,
-                    text=msg_text(message) or "",
-                    entities=msg_entities(message) or [],
-                    media=get_input_media_for_album(message),
-                )
-                # Получаем обновлённое сообщение для сохранения в history
-                try:
-                    cat_messages = await client.get_messages(
-                        history_obj.category_id,
-                        ids=[history_obj.category_message_id],
-                    )
-                    category_message = cat_messages[0] if cat_messages else None
-                except Exception:
-                    category_message = None
-            else:
-                # Редактируем текстовое сообщение через edit_message_with_entities
-                await edit_message_with_entities(
-                    client,
-                    chat_id=history_obj.category_id,
-                    msg_id=history_obj.category_message_id,
-                    text=msg_text(message) or "",
-                    entities=msg_entities(message) or [],
-                )
-                category_message = None
+            await edit_message_with_entities(
+                client,
+                chat_id=history_obj.category_id,
+                msg_id=history_obj.category_message_id,
+                text=msg_text(message) or "",
+                entities=msg_entities(message) or [],
+                media=get_input_media_for_album(message) if is_media else None,
+            )
+            # Сохраняем отправленный текст, даже если повторное чтение из Telegram недоступно.
+            history_data["category"] = {
+                **tl_message_to_dict(message),
+                "id": history_obj.category_message_id,
+                "chat_id": history_obj.category_id,
+                "grouped_id": history_obj.category_media_group_id,
+                "text": msg_text(message) or None,
+            }
 
             log.info(
                 "Источник %s изменил сообщение %s → обновлено в категории %s",
@@ -147,9 +135,6 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
                 message.id,
                 source.category_id,
             )
-
-            if category_message:
-                history_data["category"] = tl_message_to_dict(category_message)
 
         except MessageBaseError as e:
             exc = e
@@ -170,9 +155,9 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             if history_obj:
                 if exc:
                     history_data["exception"] = exc.to_dict()
-                    history_obj.data["last_message_with_error"] = history_data
+                    history_obj.data = {**history_obj.data, "last_message_with_error": history_data}
                 else:
-                    history_obj.data["last_message_without_error"] = history_data
+                    history_obj.data = {**history_obj.data, "last_message_without_error": history_data}
 
                 session.add(history_obj)
                 await session.commit()
@@ -189,7 +174,10 @@ async def _is_text_in_mediagroup(history_obj: MessageHistory) -> bool:
             (data->'last_message_without_error'->'category'->>'text' IS NOT NULL)
             OR (
               data->'last_message_without_error'->'category' IS NULL
-              AND data->'first_message'->'category'->>'text' IS NOT NULL
+              AND COALESCE(
+                data->'first_message'->'category'->>'text',
+                data->'first_message'->'category'->>'caption'
+              ) IS NOT NULL
             )
           )
         LIMIT 1

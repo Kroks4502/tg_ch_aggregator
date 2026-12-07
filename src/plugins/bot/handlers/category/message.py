@@ -39,10 +39,13 @@ async def get_category_message(
         async with AsyncSessionLocal() as session:
             message_ids = (
                 await session.scalars(
-                    select(MessageHistory.category_message_id).where(
+                    select(MessageHistory.category_message_id)
+                    .where(
                         MessageHistory.category_id == category_id,
                         MessageHistory.category_media_group_id == history_obj.category_media_group_id,
+                        MessageHistory.category_message_id.is_not(None),
                     )
+                    .order_by(MessageHistory.category_message_id)
                 )
             ).all()
     else:

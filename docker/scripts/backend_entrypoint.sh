@@ -24,46 +24,42 @@ graceful_shutdown() {
 
 trap graceful_shutdown SIGTERM SIGINT
 
-echo '🔄 Waiting for database...'
-while ! pg_isready -h ${POSTGRES_HOST} -U ${POSTGRES_USER} -d ${POSTGRES_DB}; do
-    sleep 2;
-done
-echo '✅ Database is ready!'
-
-echo '🔄 Applying database migrations...'
-DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}"
-
-HAS_ALEMBIC=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
-    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='alembic_version')" 2>/dev/null)
-HAS_YOYO=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql -h "${POSTGRES_HOST}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
-    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='_yoyo_migration')" 2>/dev/null)
-
-if [ "$HAS_ALEMBIC" = "t" ]; then
-    echo 'Alembic state found — running upgrade head...'
-    alembic upgrade head
-elif [ "$HAS_YOYO" = "t" ]; then
-    # Переезд с yoyo: схема уже есть, просто помечаем baseline как применённый
-    echo 'Yoyo migrations found — stamping alembic baseline...'
-    alembic stamp 0001
-else
-    echo 'Fresh database — running full migration...'
-    alembic upgrade head
-fi
-
-if [ "$?" -ne 0 ]; then
-    echo '❌ Database migrations failed!'
+if [ "${DEVELOP_MODE:-}" != "bot" ] && [ ! -f /app/sessions/telethon-user.session ]; then
+    echo "Telethon session is missing. Run python create_tg_sessions.py."
     exit 1
 fi
-echo '✅ Database migrations applied!'
 
-echo '🔄 Waiting for Telegram user session...'
-# aiogram-бот работает через BOT_TOKEN (файл сессии не нужен).
-# Ждём только user.session (Telethon userbot).
-while [ ! -f /app/sessions/user.session ]; do
-    echo 'Waiting for user.session. Run: python create_tg_sessions.py --telethon'
-    sleep 5;
+export PGHOST="$POSTGRES_HOST" PGPORT="${POSTGRES_PORT:-5432}"
+export PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD"
+
+echo 'Waiting for database...'
+while ! pg_isready; do
+    sleep 2
 done
-echo '✅ Telegram user session is ready!'
+
+echo 'Applying database migrations...'
+migration_state=$(psql -X -v ON_ERROR_STOP=1 -tAc "
+    SELECT CASE
+        WHEN to_regclass('alembic_version') IS NOT NULL THEN 'alembic'
+        WHEN to_regclass('_yoyo_migration') IS NOT NULL THEN 'yoyo'
+        ELSE 'fresh'
+    END
+") || exit 1
+
+if [ "$migration_state" = "yoyo" ]; then
+    applied=$(psql -X -v ON_ERROR_STOP=1 -tAc 'SELECT migration_id FROM _yoyo_migration') || exit 1
+    for migration in migrations/*.sql; do
+        migration_id=${migration##*/}
+        if ! grep -Fxq -- "${migration_id%.sql}" <<< "$applied"; then
+            echo "Missing Yoyo migration: $migration_id. Apply pending migrations from main before upgrading."
+            exit 1
+        fi
+    done
+    alembic stamp 0001 || exit 1
+fi
+
+alembic upgrade head || exit 1
+echo 'Database migrations applied.'
 
 cd src
 

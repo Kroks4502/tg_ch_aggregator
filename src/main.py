@@ -59,37 +59,36 @@ async def startup():
 
 async def _run_userbot():
     """Запустить Telethon userbot и зарегистрировать обработчики событий."""
-    async with telethon_user_client:
-        _register_telethon_handlers(telethon_user_client)
+    _register_telethon_handlers(telethon_user_client)
+    await telethon_user_client.connect()
+    try:
+        if not await telethon_user_client.is_user_authorized():
+            raise RuntimeError("Telethon userbot is not authorized. Run python create_tg_sessions.py.")
         logger.info("Telethon userbot connected")
         await telethon_user_client.run_until_disconnected()
+    finally:
+        await telethon_user_client.disconnect()
 
 
 def _register_telethon_handlers(client):
     """Явная регистрация обработчиков Telethon (вместо pyrogram plugins=dict(root=...))."""
-    from telethon import events
+    from telethon import events, types
 
     from plugins.user.sources_monitoring.deleted_messages import on_deleted_messages
     from plugins.user.sources_monitoring.edited_message import on_edited_message
     from plugins.user.sources_monitoring.new_message import on_new_message
     from plugins.user.sources_monitoring.service_message import on_service_message
 
-    # Сообщения из источников (не сервисные)
-    client.add_event_handler(
-        on_new_message,
-        events.NewMessage(func=lambda e: not e.message.action),
-    )
-    # Редактирование
-    client.add_event_handler(
-        on_edited_message,
-        events.MessageEdited(func=lambda e: not e.message.action),
-    )
-    # Удаление (Telethon не поддерживает func= для MessageDeleted — фильтруем внутри)
+    async def on_service_update(update):
+        if isinstance(update.message, types.MessageService):
+            await on_service_message(client, update.message)
+
+    client.add_event_handler(on_new_message, events.NewMessage())
+    client.add_event_handler(on_edited_message, events.MessageEdited())
     client.add_event_handler(on_deleted_messages, events.MessageDeleted())
-    # Сервисные сообщения (pin, join, leave)
     client.add_event_handler(
-        on_service_message,
-        events.NewMessage(func=lambda e: bool(e.message.action)),
+        on_service_update,
+        events.Raw(types=(types.UpdateNewMessage, types.UpdateNewChannelMessage)),
     )
 
 

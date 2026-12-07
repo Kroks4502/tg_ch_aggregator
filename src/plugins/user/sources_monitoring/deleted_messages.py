@@ -75,7 +75,7 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
             if not history_obj:
                 raise MessageNotFoundOnHistoryError(operation=DELETE, message=minimal_msg)
 
-            history_obj.deleted_at = dt.datetime.now()
+            history_obj.deleted_at = dt.datetime.now(dt.UTC)
             history_data = dict(source={"id": msg_id, "chat_id": chat_id})
 
             if not history_obj.category_message_id:
@@ -103,9 +103,9 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
             if history_obj:
                 if exc:
                     history_data["exception"] = exc.to_dict()
-                    history_obj.data["last_message_with_error"] = history_data
+                    history_obj.data = {**history_obj.data, "last_message_with_error": history_data}
                 else:
-                    history_obj.data["last_message_without_error"] = history_data
+                    history_obj.data = {**history_obj.data, "last_message_without_error": history_data}
 
                 session.add(history_obj)
                 await session.commit()

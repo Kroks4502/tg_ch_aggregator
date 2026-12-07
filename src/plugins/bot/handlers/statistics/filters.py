@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -34,7 +34,7 @@ _TOP_SQL = text("""
     JOIN message_history mh ON mh.filter_id = f.id
         AND mh.created_at >= :interval
         AND mh.repeat_history_id IS NULL
-        AND (:source_id::bigint IS NULL OR mh.source_id = :source_id)
+        AND (CAST(:source_id AS bigint) IS NULL OR mh.source_id = :source_id)
     GROUP BY f.id
     ORDER BY c DESC
     LIMIT 10
@@ -49,7 +49,7 @@ _ANTI_TOP_SQL = text("""
           AND mh.created_at >= :interval
           AND mh.repeat_history_id IS NULL
     )
-    AND (:source_id::bigint IS NULL OR f.source_id = :source_id)
+    AND (CAST(:source_id AS bigint) IS NULL OR f.source_id = :source_id)
     LIMIT 10
 """)
 
@@ -70,7 +70,7 @@ async def filter_history_statistics(menu: Menu):
 
 async def get_content(days: int, source_id: int | None) -> str:
     content_items = []
-    interval = datetime.now() - timedelta(days=days)
+    interval = datetime.now(UTC) - timedelta(days=days)
     if top_10 := await get_top_10(interval, source_id=source_id):
         content_items.append(STATISTIC_FILTER_TOP_10.format(top_10))
 

@@ -36,10 +36,9 @@ async def test_new_message(
     mock_filtered = setup_filtered(mocker, None)
     setup_check_regex_alert(mocker)
 
-    mock_new_one_message = mocker.patch(
-        "plugins.user.sources_monitoring.new_message.new_one_message"
-    )
+    mock_new_one_message = mocker.patch("plugins.user.sources_monitoring.new_message.new_one_message")
 
+    mock_new_one_message.return_value.grouped_id = None
     mock_history_save = setup_history_save(mocker)
 
     ###

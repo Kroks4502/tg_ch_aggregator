@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, String
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -13,7 +13,7 @@ class GlobalSettings(Base):
     __tablename__ = "global_settings"
 
     key: Mapped[str] = mapped_column(String, primary_key=True)
-    value: Mapped[dict] = mapped_column(JSONB)
+    value: Mapped[list] = mapped_column(JSON)
 
 
 class User(Base):
@@ -22,8 +22,10 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     username: Mapped[str] = mapped_column(String)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
-    added_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
-    last_interaction_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    last_interaction_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
 
     def __str__(self) -> str:
         return self.username
@@ -43,7 +45,7 @@ class Source(Base):
     title: Mapped[str] = mapped_column(String)
     title_alias: Mapped[str | None] = mapped_column(String, nullable=True)
     category_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("category.id", ondelete="CASCADE"))
-    cleanup_list: Mapped[list] = mapped_column(JSONB, default=list)
+    cleanup_list: Mapped[list] = mapped_column(JSON, default=list)
     is_rewrite: Mapped[bool] = mapped_column(Boolean, default=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -80,11 +82,13 @@ class AlertHistory(Base):
     category_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("category.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    fired_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    fired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     data: Mapped[dict] = mapped_column(JSONB)
-    alert_rule_id: Mapped[int] = mapped_column(Integer, ForeignKey("alert_rule.id"))
+    alert_rule_id: Mapped[int] = mapped_column(Integer)
 
-    alert_rule: Mapped["AlertRule"] = relationship()
+    alert_rule: Mapped["AlertRule | None"] = relationship(
+        primaryjoin="foreign(AlertHistory.alert_rule_id) == AlertRule.id", viewonly=True
+    )
 
 
 class MessageHistory(Base):
@@ -108,9 +112,9 @@ class MessageHistory(Base):
     )
     filter_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("filter.id", ondelete="SET NULL"), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
-    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     data: Mapped[dict] = mapped_column(JSONB)
 

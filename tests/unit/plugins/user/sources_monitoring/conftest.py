@@ -31,7 +31,7 @@ def message(chat: Mock):
         chat=chat,
         # Telethon атрибуты
         chat_id=0,
-        grouped_id=None,     # Telethon (был media_group_id)
+        grouped_id=None,  # Telethon (был media_group_id)
         media_group_id=None,  # оставлен для совместимости тестов
         media=None,
         date=None,
@@ -66,8 +66,8 @@ def media_group_message(chat: Mock):
         id=0,
         chat=chat,
         chat_id=0,
-        grouped_id="0",       # Telethon
-        media_group_id="0",   # оставлен для совместимости тестов
+        grouped_id=123,  # Telethon
+        media_group_id="0",  # оставлен для совместимости тестов
         media=Mock(),
         text=None,
         date=None,

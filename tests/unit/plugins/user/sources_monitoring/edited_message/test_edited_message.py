@@ -1,5 +1,5 @@
 import logging
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from _pytest.fixtures import FixtureRequest
@@ -44,12 +44,8 @@ async def test_edited_message(
     )
 
     # Telethon-версия: edit_message_with_entities заменяет EditMessageMedia + edit_message_text
-    mock_edit = mocker.patch(
-        "plugins.user.sources_monitoring.edited_message.edit_message_with_entities"
-    )
+    mock_edit = mocker.patch("plugins.user.sources_monitoring.edited_message.edit_message_with_entities")
     mocker.patch("plugins.user.sources_monitoring.edited_message.get_input_media_for_album")
-    # get_messages нужен для получения category_message после edit
-    client.get_messages = AsyncMock(return_value=[])
 
     setup_json_loads(mocker)
 
@@ -61,6 +57,9 @@ async def test_edited_message(
     mock_session.scalar.assert_called_once()
     mock_history_obj = mock_session.scalar.return_value
     assert mock_history_obj.edited_at == message.edit_date
+    category = mock_history_obj.data["last_message_without_error"]["category"]
+    assert category["text"] == (message.text or None)
+    assert category["id"] == mock_history_obj.category_message_id
     mock_session.add.assert_called_once_with(mock_history_obj)
 
     assert "Источник 0 изменил сообщение 0 → обновлено в категории" in caplog.text

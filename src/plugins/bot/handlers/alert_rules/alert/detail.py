@@ -27,8 +27,13 @@ async def render_alert_view(menu: Menu, alert_id: int | None = None) -> str:
             options=[selectinload(AlertHistory.alert_rule)],
         )
 
+    if not alert_obj:
+        return ""
+
     firing_right_now = not bool(menu.path.get_value("r"))
-    rule_type = alert_obj.alert_rule.type
+    rule_type = (alert_obj.data or {}).get("type")
+    if not rule_type and alert_obj.alert_rule:
+        rule_type = alert_obj.alert_rule.type
 
     if rule_type == "counter":
         return await get_alert_counter_messages(
