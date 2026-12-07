@@ -1,4 +1,5 @@
 from plugins.user.utils.rewriter.item import AbstractItemController
+from plugins.user.utils.telethon_helpers import msg_has_media
 from plugins.user.utils.text_length import tg_len, tg_slice
 from settings import TELEGRAM_MAX_CAPTION_LENGTH, TELEGRAM_MAX_TEXT_LENGTH
 
@@ -23,7 +24,7 @@ class FooterController(AbstractItemController):
         self._join_items()
 
         # Определяем максимальную длину: медиа → caption limit, текст → text limit
-        is_media = message.media is not None
+        is_media = msg_has_media(message)
         max_len = (
             (TELEGRAM_MAX_CAPTION_LENGTH if is_media else TELEGRAM_MAX_TEXT_LENGTH)
             - len(self._additional_item)

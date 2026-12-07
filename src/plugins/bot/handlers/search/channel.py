@@ -7,9 +7,9 @@ from aiogram.types import (
 )
 from sqlalchemy import text
 
-from clients import dispatcher
 from common.menu_paths import CATEGORY_DETAIL_PATH, SOURCE_DETAIL_PATH
 from db import AsyncSessionLocal
+from plugins.bot import router
 from plugins.bot.middlewares.admin import _is_admin_cached
 
 MAX_INLINE_ITEMS = 10
@@ -24,7 +24,7 @@ _UNION_SQL = """
 """
 
 
-@dispatcher.inline_query()
+@router.root_router.inline_query()
 async def search_channel(inline_query: InlineQuery):
     if not await _is_admin_cached(inline_query.from_user.id):
         await inline_query.answer([], cache_time=1)

@@ -56,7 +56,7 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
         edit_date=None,
         grouped_id=None,
         media=None,
-        text=None,
+        message=None,
     )
     dump_message(message=minimal_msg, operation=DELETE)
 

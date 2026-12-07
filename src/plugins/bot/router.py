@@ -5,7 +5,7 @@ from typing import Awaitable, Callable
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, StateFilter
+from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
@@ -41,8 +41,8 @@ class CallbackQueryRouter:
     handler'ы могли мигрировать без перерегистрации.
     """
 
-    def __init__(self, dispatcher):
-        self.dispatcher = dispatcher
+    def __init__(self):
+        self.root_router = Router(name="bot")
 
         # Два sub-router'а: один защищён admin-middleware, второй — публичный.
         self.admin_router = Router(name="bot.admin")
@@ -51,8 +51,8 @@ class CallbackQueryRouter:
 
         self.public_router = Router(name="bot.public")
 
-        dispatcher.include_router(self.public_router)
-        dispatcher.include_router(self.admin_router)
+        self.root_router.include_router(self.public_router)
+        self.root_router.include_router(self.admin_router)
 
         # Универсальный handler ожидания текстового ввода (FSM).
         # Регистрируется на admin_router: состояние WaitInput ставится только
@@ -251,10 +251,10 @@ class CallbackQueryRouter:
         cmd_name = path.strip("/").replace("/", "_")
         target_router = self.admin_router if admin_only else self.public_router
 
-        async def inner(message: Message, state: FSMContext):
+        async def inner(message: Message, state: FSMContext, command: CommandObject):
             await state.clear()
 
-            msg_path = message.text.replace("_", "/") + "/"
+            msg_path = "/" + command.command.replace("_", "/") + "/"
             menu = Menu(
                 path=msg_path,
                 user_id=message.from_user.id,
@@ -285,7 +285,7 @@ class CallbackQueryRouter:
                 markup=menu.reply_markup,
             )
 
-        target_router.message.register(inner, Command(cmd_name))
+        target_router.message.register(inner, Command(re.compile(rf"{cmd_name}\Z")))
 
     async def _handle_wait_input(
         self,

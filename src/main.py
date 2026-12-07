@@ -1,19 +1,21 @@
 import asyncio
 import logging
+import pkgutil
 import signal
-import sys
+from contextlib import AsyncExitStack, suppress
 
-from clients import aiogram_bot, dispatcher, telethon_user_client
+from aiogram import Dispatcher
+
+from clients import create_bot, create_user_client
 from common.notifier_registry import (
     set_admin_notifier,
     set_alert_notifier,
     set_user_error_notifier,
 )
 from db import get_engine
+from plugins.user.utils.album_collector import AlbumCollector
 from scheduler.run import run_scheduler, stop_scheduler
 from settings import IS_ONLY_BOT, check_required_env_vars, configure_logging
-
-_shutdown_requested = False
 
 logger = logging.getLogger(__name__)
 
@@ -21,57 +23,76 @@ logger = logging.getLogger(__name__)
 def main():
     configure_logging()
     check_required_env_vars()
-
-    logger.info("Starting application...")
-    try:
-        logger.debug("Getting event loop...")
-        loop = asyncio.get_event_loop()
-    except RuntimeError:
-        logger.debug("Event loop not found, creating new one...")
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        logger.debug("Event loop created")
-
-    logger.debug("Running startup coroutine...")
-    loop.run_until_complete(startup())
+    asyncio.run(startup())
 
 
 async def startup():
-    signal.signal(signal.SIGTERM, shutdown_handler)
-    signal.signal(signal.SIGINT, shutdown_handler)
+    stop_requested = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop_requested.set)
 
-    register_notifiers()
-    # Импортирует все handler-модули — декораторы @router.page/.wait_input/.command
-    # регистрируются в aiogram Dispatcher как side-effect.
-    _load_bot_handlers()
-
-    if not IS_ONLY_BOT:
-        run_scheduler()
-
-    tasks: list[asyncio.Task] = [
-        asyncio.create_task(dispatcher.start_polling(aiogram_bot, handle_signals=False)),
-    ]
-    if not IS_ONLY_BOT:
-        tasks.append(asyncio.create_task(_run_userbot()))
-
-    await asyncio.gather(*tasks)
-
-
-async def _run_userbot():
-    """Запустить Telethon userbot и зарегистрировать обработчики событий."""
-    _register_telethon_handlers(telethon_user_client)
-    await telethon_user_client.connect()
     try:
-        if not await telethon_user_client.is_user_authorized():
-            raise RuntimeError("Telethon userbot is not authorized. Run python create_tg_sessions.py.")
-        logger.info("Telethon userbot connected")
-        await telethon_user_client.run_until_disconnected()
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(get_engine().dispose)
+
+            bot = create_bot()
+            resources.push_async_callback(bot.session.close)
+
+            client = create_user_client()
+            resources.push_async_callback(client.disconnect)
+
+            collector = AlbumCollector()
+            resources.push_async_callback(collector.close)
+            resources.push_async_callback(stop_scheduler)
+
+            dispatcher = Dispatcher()
+            _load_bot_handlers(dispatcher)
+            register_notifiers(bot)
+            logger.info("Starting application...")
+            await _run_workers(dispatcher, bot, client, collector, stop_requested)
     finally:
-        await telethon_user_client.disconnect()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.remove_signal_handler(sig)
 
 
-def _register_telethon_handlers(client):
-    """Явная регистрация обработчиков Telethon (вместо pyrogram plugins=dict(root=...))."""
+async def _run_workers(dispatcher, bot, client, collector, stop_requested):
+    stop = asyncio.create_task(stop_requested.wait())
+    polling = asyncio.create_task(
+        dispatcher.start_polling(bot, handle_signals=False, close_bot_session=False, tasks_shutdown_timeout=1)
+    )
+    workers = {polling}
+    if not IS_ONLY_BOT:
+        workers.add(asyncio.create_task(_run_userbot(client, bot, collector)))
+
+    try:
+        done, _ = await asyncio.wait(workers | {stop}, return_when=asyncio.FIRST_COMPLETED)
+        for task in done & workers:
+            task.result()
+        if stop not in done:
+            raise RuntimeError("A Telegram worker stopped unexpectedly")
+    finally:
+        try:
+            if not polling.done():
+                with suppress(RuntimeError):
+                    await dispatcher.stop_polling()
+        finally:
+            for task in workers | {stop}:
+                task.cancel()
+            await asyncio.gather(*workers, stop, return_exceptions=True)
+
+
+async def _run_userbot(client, bot, collector):
+    _register_telethon_handlers(client, collector)
+    await client.connect()
+    if not await client.is_user_authorized():
+        raise RuntimeError("Telethon userbot is not authorized. Run python create_tg_sessions.py.")
+    logger.info("Telethon userbot connected")
+    await run_scheduler(client, bot)
+    await client.run_until_disconnected()
+
+
+def _register_telethon_handlers(client, collector):
     from telethon import events, types
 
     from plugins.user.sources_monitoring.deleted_messages import on_deleted_messages
@@ -79,11 +100,14 @@ def _register_telethon_handlers(client):
     from plugins.user.sources_monitoring.new_message import on_new_message
     from plugins.user.sources_monitoring.service_message import on_service_message
 
+    async def on_new_update(event):
+        await on_new_message(event, collector)
+
     async def on_service_update(update):
         if isinstance(update.message, types.MessageService):
             await on_service_message(client, update.message)
 
-    client.add_event_handler(on_new_message, events.NewMessage())
+    client.add_event_handler(on_new_update, events.NewMessage())
     client.add_event_handler(on_edited_message, events.MessageEdited())
     client.add_event_handler(on_deleted_messages, events.MessageDeleted())
     client.add_event_handler(
@@ -92,69 +116,21 @@ def _register_telethon_handlers(client):
     )
 
 
-def register_notifiers():
-    """Зарегистрировать реализации notifier-контрактов в общем реестре."""
-    from plugins.bot.notifiers import (
-        admin_notifier,
-        alert_notifier,
-        user_error_notifier,
-    )
+def register_notifiers(bot):
+    from plugins.bot.notifiers import AdminBotNotifier, AlertBotNotifier, UserErrorBotNotifier
 
-    set_admin_notifier(admin_notifier)
-    set_alert_notifier(alert_notifier)
-    set_user_error_notifier(user_error_notifier)
+    set_admin_notifier(AdminBotNotifier(bot))
+    set_alert_notifier(AlertBotNotifier(bot))
+    set_user_error_notifier(UserErrorBotNotifier(bot))
 
 
-def _load_bot_handlers():
-    """
-    Импортирует все модули в plugins/bot/handlers — их декораторы
-    @router.page / .wait_input / .command регистрируются в Dispatcher как
-    side-effect.
-    """
-    import pkgutil
-
+def _load_bot_handlers(dispatcher):
     import plugins.bot.handlers as h_pkg
+    from plugins.bot import router
 
     for _, name, _ in pkgutil.walk_packages(h_pkg.__path__, h_pkg.__name__ + "."):
         __import__(name)
-
-
-def shutdown_handler(signum, _frame):
-    """
-    Планирует graceful shutdown через event loop.
-    asyncio.run() здесь нельзя — loop уже запущен, будет RuntimeError.
-    """
-    logger.debug("Received signal %s", signum)
-    global _shutdown_requested
-    if _shutdown_requested:
-        return
-    _shutdown_requested = True
-    try:
-        loop = asyncio.get_event_loop()
-        loop.call_soon_threadsafe(loop.create_task, _async_shutdown())
-    except RuntimeError:
-        sys.exit(1)
-
-
-async def _async_shutdown():
-    logger.debug("Starting graceful shutdown...")
-
-    if not IS_ONLY_BOT:
-        logger.debug("Stopping scheduler...")
-        stop_scheduler()
-        logger.info("Scheduler stopped")
-
-    logger.debug("Stopping aiogram dispatcher polling...")
-    await dispatcher.stop_polling()
-    await aiogram_bot.session.close()
-    logger.info("Aiogram dispatcher stopped")
-
-    logger.debug("Disposing database engine...")
-    await get_engine().dispose()
-    logger.info("Database engine disposed")
-
-    logger.info("Application stopped")
-    sys.exit(0)
+    dispatcher.include_router(router.root_router)
 
 
 if __name__ == "__main__":

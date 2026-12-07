@@ -4,7 +4,7 @@ from typing import Any, Awaitable, Callable
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery
 
-from clients import dispatcher
+from plugins.bot import router
 
 
 class LogCallbackQueryMiddleware(BaseMiddleware):
@@ -18,4 +18,4 @@ class LogCallbackQueryMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-dispatcher.callback_query.outer_middleware(LogCallbackQueryMiddleware())
+router.root_router.callback_query.outer_middleware(LogCallbackQueryMiddleware())

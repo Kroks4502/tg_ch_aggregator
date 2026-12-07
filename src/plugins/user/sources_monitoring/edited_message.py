@@ -31,6 +31,7 @@ from plugins.user.utils.dump import dump_message
 from plugins.user.utils.telethon_helpers import (
     edit_message_with_entities,
     msg_entities,
+    msg_has_media,
     msg_text,
     tl_message_to_dict,
 )
@@ -103,7 +104,7 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             if filter_id:
                 raise MessageFilteredError(operation=EDIT, message=message)
 
-            is_media = message.media is not None
+            is_media = msg_has_media(message)
 
             if msg_text(message):
                 await cleanup_message(message=message, source=source)

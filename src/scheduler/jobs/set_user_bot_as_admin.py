@@ -1,6 +1,6 @@
 import logging
 
-from clients import telethon_user_client
+import clients
 from db import AsyncSessionLocal
 from models import User
 from settings import USER_BOT_NAME
@@ -8,7 +8,7 @@ from settings import USER_BOT_NAME
 logger = logging.getLogger(__name__)
 
 
-async def set_user_bot_as_admin_job():
+async def set_user_bot_as_admin_job(telethon_user_client):
     """Установить userbot как администратора в таблице User."""
     logger.debug("Starting job...")
     me = await telethon_user_client.get_me()
@@ -29,8 +29,7 @@ async def set_user_bot_as_admin_job():
             await session.commit()
             logger.info("UserBot %s created and set as admin", user_id)
 
-    import clients
-
     clients.userbot_me_id = user_id
 
     logger.debug("Job completed")
+    return user_id

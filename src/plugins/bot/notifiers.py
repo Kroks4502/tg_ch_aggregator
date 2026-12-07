@@ -9,7 +9,6 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 
-from clients import aiogram_bot
 from common.dto import AdminNotification, AlertNotification
 from common.menu_paths import ALERT_DETAIL_PATH
 from db import AsyncSessionLocal
@@ -37,7 +36,12 @@ async def _send_to_one(bot: Bot, chat_id: int, **kwargs) -> None:
         logging.error("send_message to %s failed: %s", chat_id, exc, exc_info=True)
 
 
-class _InProcessAdminNotifier:
+class _BotNotifier:
+    def __init__(self, bot: Bot):
+        self.bot = bot
+
+
+class AdminBotNotifier(_BotNotifier):
     async def notify(self, notification: AdminNotification) -> None:
         markup = _to_aiogram_markup(notification)
         async with AsyncSessionLocal() as session:
@@ -50,18 +54,18 @@ class _InProcessAdminNotifier:
                 )
             ).all()
         for admin_id in admins:
-            await _send_to_one(aiogram_bot, admin_id, text=notification.text, reply_markup=markup)
+            await _send_to_one(self.bot, admin_id, text=notification.text, reply_markup=markup)
 
 
-class _InProcessUserErrorNotifier:
+class UserErrorBotNotifier(_BotNotifier):
     async def report(self, text: str) -> None:
         async with AsyncSessionLocal() as session:
             admins = (await session.scalars(select(User.id).where(User.is_admin.is_(True)))).all()
         for admin_id in admins:
-            await _send_to_one(aiogram_bot, admin_id, text=text)
+            await _send_to_one(self.bot, admin_id, text=text)
 
 
-class _InProcessAlertNotifier:
+class AlertBotNotifier(_BotNotifier):
     async def alert(self, notification: AlertNotification) -> None:
         from plugins.bot.handlers.alert_rules.alert.detail import render_alert_view
         from plugins.bot.menu import Menu
@@ -79,13 +83,8 @@ class _InProcessAlertNotifier:
             return
 
         await _send_to_one(
-            aiogram_bot,
+            self.bot,
             notification.user_id,
             text=text,
             reply_markup=menu.reply_markup,
         )
-
-
-admin_notifier = _InProcessAdminNotifier()
-user_error_notifier = _InProcessUserErrorNotifier()
-alert_notifier = _InProcessAlertNotifier()

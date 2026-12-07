@@ -90,6 +90,7 @@ jobs:
 
             # Check the persistent session before replacing the running backend.
             docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T create_sessions python create_tg_sessions.py --check
+            docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T backend --check-migrations
             docker compose -f docker/docker-compose.prod.yml up -d backend
 
             # Wait for containers to be healthy (max 2 minutes)

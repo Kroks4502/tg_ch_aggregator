@@ -1,6 +1,6 @@
 from sqlalchemy import desc, func, select
 
-from clients import userbot_me_id
+import clients
 from db import AsyncSessionLocal
 from models import User
 from plugins.bot import router
@@ -29,7 +29,7 @@ async def list_users(menu: Menu):
 def _get_title_for_user(user: User) -> str:
     symbol = ""
 
-    if userbot_me_id == user.id:
+    if clients.userbot_me_id == user.id:
         symbol = f"{symbols.USER_BOT} "
     elif user.is_admin:
         symbol = f"{symbols.ADMIN} "

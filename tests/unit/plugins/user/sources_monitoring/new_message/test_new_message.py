@@ -38,7 +38,7 @@ async def test_new_message(
 
     mock_new_one_message = mocker.patch("plugins.user.sources_monitoring.new_message.new_one_message")
 
-    mock_new_one_message.return_value.grouped_id = None
+    mock_new_one_message.return_value = Mock(id=10, grouped_id=None, date=None, edit_date=None)
     mock_history_save = setup_history_save(mocker)
 
     ###
@@ -49,7 +49,7 @@ async def test_new_message(
     mock_new_one_message.assert_called_once_with(client, message, mock_source)
     mock_repeated.assert_called_once()
     mock_filtered.assert_called_once()
-    mock_history_save.assert_called_once()
+    assert mock_history_save.call_count == 2
     # Telethon: send_read_acknowledge заменяет read_chat_history
     client.send_read_acknowledge.assert_called_once()
 
@@ -70,3 +70,45 @@ async def test_new_message(
 
     assert "Источник 0 отправил сообщение 0 → категория" in caplog.text
     default_new_message_log_asserts(caplog=caplog)
+
+
+@pytest.mark.asyncio
+async def test_commit_failure_after_send_leaves_reservation_and_blocks_retry(mocker, client, message):
+    from copy import deepcopy
+
+    from common.db_json_fields import PENDING_PUBLICATION
+    from plugins.user.sources_monitoring import new_message as monitoring
+
+    setup_source(mocker)
+    setup_filtered(mocker, None)
+    setup_check_regex_alert(mocker)
+    session = monitoring.AsyncSessionLocal.return_value.__aenter__.return_value
+    stored = {}
+
+    def commit():
+        if stored:
+            raise RuntimeError("database unavailable after publication")
+        history = session.add.call_args.args[0]
+        stored.update(deepcopy(history.data))
+        assert stored[PENDING_PUBLICATION] is True
+
+    def lookup(_statement):
+        result = Mock()
+        result.one_or_none.return_value = (1, stored[PENDING_PUBLICATION]) if stored else None
+        return result
+
+    session.commit.side_effect = commit
+    session.execute.side_effect = lookup
+    publish = mocker.patch.object(monitoring, "new_one_message")
+    publish.return_value = Mock(id=10, grouped_id=None, date=None, edit_date=None)
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await monitoring.new_message(client, message)
+
+    assert stored[PENDING_PUBLICATION] is True
+    assert "category" not in stored["first_message"]
+    assert not blocking_messages.get(message.chat_id)
+    await monitoring.new_message(client, message)
+
+    publish.assert_awaited_once()
+    client.send_read_acknowledge.assert_not_awaited()

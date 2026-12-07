@@ -69,9 +69,9 @@ async def test_media_group_message(
     # Telethon: send_read_acknowledge заменяет read_chat_history
     client.send_read_acknowledge.assert_called_once()
 
-    assert mock_history_save.call_count == len(album)
+    assert mock_history_save.call_count == 2 * len(album)
     for call, source_message, copied_message in zip(
-        mock_history_save.call_args_list, album, mock_new_media_group_messages.return_value, strict=True
+        mock_history_save.call_args_list[len(album) :], album, mock_new_media_group_messages.return_value, strict=True
     ):
         history = call.args[0]
         history_new_message_asserts(history=history, input_source=mock_source, input_message=source_message)
@@ -81,3 +81,36 @@ async def test_media_group_message(
 
     assert "Источник 0 отправил сообщение 0 (album=True)" in caplog.text
     default_new_message_log_asserts(caplog=caplog, block_id=media_group_message.grouped_id)
+
+
+async def test_partial_album_keeps_unmapped_items_pending(mocker, client, media_group_message):
+    from types import SimpleNamespace
+
+    from common.db_json_fields import PENDING_PUBLICATION
+
+    setup_source(mocker)
+    setup_repeated(mocker, None)
+    setup_filtered(mocker, None)
+    alerts = setup_check_regex_alert(mocker)
+    mocker.patch(
+        "plugins.user.sources_monitoring.new_message.new_media_group_messages",
+        return_value=[
+            None,
+            SimpleNamespace(id=11, grouped_id=456, date=None, message="Mapped", media=None, chat_id=-10010),
+        ],
+    )
+    history_save = setup_history_save(mocker)
+    second_message = copy(media_group_message)
+    second_message.id = 1
+
+    await handle_new_messages(client, [media_group_message, second_message])
+
+    unmapped, mapped = [call.args[0] for call in history_save.call_args_list[-2:]]
+    assert unmapped.source_message_id == media_group_message.id
+    assert unmapped.category_message_id is None
+    assert unmapped.data[PENDING_PUBLICATION] is True
+    assert mapped.source_message_id == second_message.id
+    assert mapped.category_message_id == 11
+    assert PENDING_PUBLICATION not in mapped.data
+    alerts.assert_awaited_once()
+    client.send_read_acknowledge.assert_not_awaited()

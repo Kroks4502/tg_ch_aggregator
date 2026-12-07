@@ -3,18 +3,15 @@ import logging
 from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import select
 
-from clients import aiogram_bot
 from db import AsyncSessionLocal
 from models import User
 
 logger = logging.getLogger(__name__)
 
 
-async def update_users_info_job():
+async def update_users_info_job(aiogram_bot, userbot_me_id):
     """Обновить информацию о пользователях бота."""
     logger.debug("Starting job...")
-
-    from clients import userbot_me_id
 
     async with AsyncSessionLocal() as session:
         users = (await session.scalars(select(User).where(User.id != userbot_me_id))).all()

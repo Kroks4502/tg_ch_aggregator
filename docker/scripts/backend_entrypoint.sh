@@ -24,7 +24,7 @@ graceful_shutdown() {
 
 trap graceful_shutdown SIGTERM SIGINT
 
-if [ "${DEVELOP_MODE:-}" != "bot" ] && [ ! -f /app/sessions/telethon-user.session ]; then
+if [ "${1:-}" != "--check-migrations" ] && [ "${DEVELOP_MODE:-}" != "bot" ] && [ ! -f /app/sessions/telethon-user.session ]; then
     echo "Telethon session is missing. Run python create_tg_sessions.py."
     exit 1
 fi
@@ -32,12 +32,16 @@ fi
 export PGHOST="$POSTGRES_HOST" PGPORT="${POSTGRES_PORT:-5432}"
 export PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD"
 
-echo 'Waiting for database...'
-while ! pg_isready; do
-    sleep 2
-done
+if [ "${1:-}" = "--check-migrations" ]; then
+    export PGCONNECT_TIMEOUT=5
+else
+    echo 'Waiting for database...'
+    while ! pg_isready; do
+        sleep 2
+    done
+fi
 
-echo 'Applying database migrations...'
+echo 'Checking database migration state...'
 migration_state=$(psql -X -v ON_ERROR_STOP=1 -tAc "
     SELECT CASE
         WHEN to_regclass('alembic_version') IS NOT NULL THEN 'alembic'
@@ -55,9 +59,16 @@ if [ "$migration_state" = "yoyo" ]; then
             exit 1
         fi
     done
-    alembic stamp 0001 || exit 1
 fi
 
+if [ "${1:-}" = "--check-migrations" ]; then
+    exit 0
+fi
+
+echo 'Applying database migrations...'
+if [ "$migration_state" = "yoyo" ]; then
+    alembic stamp 0001 || exit 1
+fi
 alembic upgrade head || exit 1
 echo 'Database migrations applied.'
 

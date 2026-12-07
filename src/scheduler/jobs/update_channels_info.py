@@ -3,7 +3,6 @@ import logging
 from sqlalchemy import select
 from telethon.errors import ChannelPrivateError
 
-from clients import telethon_user_client
 from common.dto import AdminNotification, Button, ButtonRow
 from common.menu_paths import CATEGORY_DETAIL_PATH, SOURCE_DETAIL_PATH
 from common.notifier_registry import get_admin_notifier
@@ -21,7 +20,7 @@ ERROR_NOT_FOUND_CATEGORY = f"Категория {ERROR_NOT_FOUND_CHANNEL}"
 ERROR_NOT_FOUND_SOURCE = f"Источник {ERROR_NOT_FOUND_CHANNEL}"
 
 
-async def update_channels_info_job():
+async def update_channels_info_job(telethon_user_client):
     logger.debug("Starting job...")
 
     user_client_chats = {dialog.id: dialog.entity async for dialog in telethon_user_client.iter_dialogs()}

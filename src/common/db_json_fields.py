@@ -1,5 +1,7 @@
 import json
 
+PENDING_PUBLICATION = "publication_pending"
+
 
 class DBJsonFieldEncoder(json.JSONEncoder):
     def default(self, obj):

@@ -7,11 +7,10 @@ from common.dto import AlertNotification
 from common.notifier_registry import get_alert_notifier
 from db import AsyncSessionLocal
 from models import AlertHistory, AlertRule
-from plugins.user.utils.telethon_helpers import msg_text, tl_message_to_dict
 
 
-async def check_message_by_regex_alert_rule(category_id: int, message):
-    text = msg_text(message)
+async def check_message_by_regex_alert_rule(category_id: int, message: dict):
+    text = message.get("text")
     if not text:
         return
 
@@ -26,10 +25,7 @@ async def check_message_by_regex_alert_rule(category_id: int, message):
         ).all()
 
     for rule_obj in rules:
-        match = None
-        pattern = rule_obj.config["regex"]
-        for match in re.finditer(pattern, str(text), flags=re.IGNORECASE):
-            break
+        match = re.search(rule_obj.config["regex"], text, flags=re.IGNORECASE)
 
         if not match:
             continue
@@ -40,7 +36,7 @@ async def check_message_by_regex_alert_rule(category_id: int, message):
                 data=AlertRegexHistory(
                     type=rule_obj.type,
                     user_id=rule_obj.user_id,
-                    message=tl_message_to_dict(message),
+                    message=message,
                     match=MatchData(
                         text=match[0],
                         start=match.start(),

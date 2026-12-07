@@ -1,4 +1,4 @@
-from clients import userbot_me_id
+import clients
 from db import AsyncSessionLocal
 from models import User
 from plugins.bot import router
@@ -21,7 +21,7 @@ async def user_detail(menu: Menu):
     async with AsyncSessionLocal() as session:
         user_obj = await session.get(User, user_id)
 
-    if user_id != userbot_me_id:
+    if user_id != clients.userbot_me_id:
         if user_obj.is_admin:
             menu.add_row_button("Разжаловать", "demote")
         else:

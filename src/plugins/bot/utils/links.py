@@ -3,14 +3,14 @@ import logging
 from async_lru import alru_cache
 from telethon.tl.functions.channels import GetFullChannelRequest
 
-from clients import telethon_user_client
+from clients import get_user_client
 
 
 @alru_cache(maxsize=16)
 async def get_user_formatted_link(chat_id: int) -> str:
     """Получить отформатированную ссылку на пользователя по chat_id."""
     try:
-        entity = await telethon_user_client.get_entity(chat_id)
+        entity = await get_user_client().get_entity(chat_id)
         username = getattr(entity, "username", None)
         if username:
             return f"[{username}](https://{username}.t.me)"
@@ -28,14 +28,14 @@ async def get_user_formatted_link(chat_id: int) -> str:
 async def get_channel_formatted_link(chat_id: int) -> str:
     """Получить отформатированную ссылку на канал по chat_id."""
     try:
-        entity = await telethon_user_client.get_entity(chat_id)
+        entity = await get_user_client().get_entity(chat_id)
         title = getattr(entity, "title", None) or str(chat_id)
         username = getattr(entity, "username", None)
         if username:
             return f"[{title}](https://{username}.t.me)"
         # Для закрытых каналов получаем invite link
         try:
-            full = await telethon_user_client(GetFullChannelRequest(entity))
+            full = await get_user_client()(GetFullChannelRequest(entity))
             invite_link = getattr(full.full_chat, "invite_link", None)
             if invite_link:
                 return f"[{title}]({invite_link})"
