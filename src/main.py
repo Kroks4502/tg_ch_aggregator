@@ -13,6 +13,7 @@ from common.notifier_registry import (
     set_user_error_notifier,
 )
 from db import get_engine
+from plugins.bot.fsm_storage import create_fsm_storage
 from plugins.user.utils.album_collector import AlbumCollector
 from scheduler.run import run_scheduler, stop_scheduler
 from settings import IS_ONLY_BOT, check_required_env_vars, configure_logging
@@ -46,7 +47,9 @@ async def startup():
             resources.push_async_callback(collector.close)
             resources.push_async_callback(stop_scheduler)
 
-            dispatcher = Dispatcher()
+            storage = await create_fsm_storage()
+            resources.push_async_callback(storage.close)
+            dispatcher = Dispatcher(storage=storage)
             _load_bot_handlers(dispatcher)
             register_notifiers(bot)
             logger.info("Starting application...")

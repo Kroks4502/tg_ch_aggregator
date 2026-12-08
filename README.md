@@ -147,6 +147,23 @@ upgrade. The production Compose configuration uses the external PostgreSQL insta
 | `docker/docker-compose.full.yml` | Standalone deploy with its own Postgres — fallback for a plain VPS without vps-platform |
 | `docker/docker-compose.dev.yml` | Local development |
 
+#### Menu conversation state
+
+Set `FSM_STORAGE=memory` (default) for a local or standalone deployment. To use the shared Redis
+service on vps-platform, reserve a Redis database in the platform's app registry and obtain app
+credentials. Set the GitHub Actions repository variable `APP_FSM_STORAGE=redis` and secret
+`APP_REDIS_URL` to a URL in the form `redis://<user>:<password>@redis:6379/<db>`.
+For a manual Compose deployment, use `FSM_STORAGE` and `REDIS_URL` in the deployment environment.
+
+`FSM_TTL_SECONDS` defaults to `3600` and accepts a positive integer. For CI deployment use
+`APP_FSM_TTL_SECONDS` to override it. The timeout starts separately when the bot writes the
+state or its data. After expiration, reopen the menu action to start a fresh conversation.
+Memory storage resets whenever the bot restarts. With Redis, conversations can resume after a bot
+restart if their keys are still available. The deploy checks the configured storage before
+replacing the running backend.
+
+#### Deploy with GitHub Actions
+
 The CI workflow uses `docker-compose.prod.yml` by default.
 
 1. **Fork the repository**
