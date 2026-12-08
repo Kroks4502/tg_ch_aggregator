@@ -1,7 +1,7 @@
 # Telegram Channel Aggregator
 
 [![Deploy Telegram Channel Aggregator](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/deploy.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/deploy.yml)
-[![codestyle](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/codestyle.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/codestyle.yml)
+[![Automated checks](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/unit-tests.yml)
 
 [![Python][Python-badge]][Python-url]
 [![Telethon][Telethon-badge]][Telethon-url]
@@ -106,8 +106,8 @@ Set `TEST_POSTGRES_URL` to an async SQLAlchemy URL such as
 `postgresql+asyncpg://test:test@127.0.0.1:5432/test_forwarding` and run `make test-integration`.
 The database user needs permission to create schemas. The test creates a temporary schema, applies Alembic
 migrations and verifies message history after publishing, editing and deleting with a simulated Telegram client.
-The schema is dropped at the end. CI runs unit and integration tests on pull requests and before deployment. The integration job uses its own
-PostgreSQL 18 service. Both jobs must pass before the deploy workflow builds and publishes an image.
+The schema is dropped at the end. On pull requests and before deployment, CI runs Ruff, unit tests and integration tests in sequence. The integration job uses its own
+PostgreSQL 18 service. All three jobs must pass before the deploy workflow builds and publishes an image.
 
 #### Generate load in a test channel
 
