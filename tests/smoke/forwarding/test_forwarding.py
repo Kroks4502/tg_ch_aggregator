@@ -77,6 +77,7 @@ async def test_delete_message_forward(
     bot: Bot,
     source_channel: int,
     aggregator_channel: int,
+    telegram_user,
 ) -> None:
     offset = await last_update_id(bot)
     fingerprint = create_fingerprint()
@@ -92,19 +93,31 @@ async def test_delete_message_forward(
     assert forwarded.text is not None
     assert fingerprint in forwarded.text
 
+    if telegram_user is not None:
+        await telegram_user.get_dialogs()
+        target = await telegram_user.get_input_entity(aggregator_channel)
+        assert await telegram_user.get_messages(target, ids=forwarded.message_id) is not None
+
     await bot.delete_message(source_channel, new_message.message_id)
+
+    if telegram_user is not None:
+        async with asyncio.timeout(MESSAGE_TIMEOUT):
+            while await telegram_user.get_messages(target, ids=forwarded.message_id) is not None:
+                await asyncio.sleep(0.5)
+        return
 
     deadline = time.monotonic() + MESSAGE_TIMEOUT
     while time.monotonic() < deadline:
         try:
             await bot.edit_message_text(
-                text="for delete",
+                text=forwarded.text,
+                entities=forwarded.entities,
                 chat_id=aggregator_channel,
                 message_id=forwarded.message_id,
             )
         except TelegramBadRequest as e:
             reason = str(e).lower()
-            if "message to edit not found" in reason:
+            if "message to edit not found" in reason or "message_id_invalid" in reason:
                 return
             if "message is not modified" not in reason:
                 raise

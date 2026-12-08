@@ -11,8 +11,12 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  tests-before-deploy:
+    uses: ./.github/workflows/unit-tests.yml
+
   build-and-deploy:
     name: Build and Deploy
+    needs: tests-before-deploy
     runs-on: ubuntu-latest
 
     steps:
@@ -129,39 +133,34 @@ jobs:
             docker image prune -f
             docker container prune -f
 
-  tests-after-deploy:
-    name: Tests after deploy
-    runs-on: ubuntu-latest
+  telegram-smoke:
+    name: Telegram smoke tests
     needs: build-and-deploy
-    if: needs.build-and-deploy.result == 'success'
+    if: ${{ vars.RUN_TELEGRAM_SMOKE_TESTS == 'true' && needs.build-and-deploy.result == 'success' }}
+    concurrency:
+      group: telegram-forwarding-smoke
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.14"
           enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --locked
-
-      - name: Run unit tests
-        run: uv run --locked pytest tests/unit/ -v --tb=short
-
-      - name: Run integration tests
-        if: vars.SKIP_INTEGRATION_TESTS != 'true'
+      - name: Run forwarding smoke tests
         env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.APP_TELEGRAM_BOT_TOKEN }}
           TEST_TELEGRAM_BOT_TOKEN: ${{ secrets.TEST_TELEGRAM_BOT_TOKEN }}
           TEST_TELEGRAM_SOURCE_CHANNEL_ID: ${{ secrets.TEST_TELEGRAM_SOURCE_CHANNEL_ID }}
           TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID: ${{ secrets.TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID }}
-        run: uv run --locked pytest tests/integration/ -v --tb=short
+        run: |
+          : "${TEST_TELEGRAM_BOT_TOKEN:?}" "${TEST_TELEGRAM_SOURCE_CHANNEL_ID:?}" "${TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID:?}"
+          uv run --locked pytest tests/smoke/forwarding -m 'not telegram_menu' -v --tb=short
 
   notify:
     name: Notify
     runs-on: ubuntu-latest
-    needs: [build-and-deploy, tests-after-deploy]
+    needs: [tests-before-deploy, build-and-deploy, telegram-smoke]
     if: always()
     steps:
       - name: Get short commit hash
@@ -178,8 +177,9 @@ jobs:
           format: markdown
           disable_web_page_preview: true
           message: |
-            ${{ needs.build-and-deploy.result == 'success' && '✅ Deploy successful' || '❌ Deploy failed' }}
-            ${{ needs.tests-after-deploy.result == 'success' && '✅ Tests successful' || '❌ Tests failed' }}
+            Pre-deploy tests: ${{ needs.tests-before-deploy.result }}
+            Deploy: ${{ needs.build-and-deploy.result }}
+            Telegram smoke: ${{ needs.telegram-smoke.result }}
 
             **Repository:** [${{ github.repository }}](https://github.com/${{ github.repository }})
             **Branch:** [${{ github.ref_name }}](https://github.com/${{ github.repository }}/tree/${{ github.ref_name }})

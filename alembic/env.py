@@ -9,7 +9,7 @@ from alembic import context
 
 config = context.config
 
-if config.config_file_name is not None:
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 # prepend_sys_path = src в alembic.ini добавляет src/ в sys.path
@@ -58,7 +58,11 @@ async def _run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
-    asyncio.run(_run_async_migrations())
+    connection = config.attributes.get("connection")
+    if connection is None:
+        asyncio.run(_run_async_migrations())
+    else:
+        _do_run_migrations(connection)
 
 
 if context.is_offline_mode():
