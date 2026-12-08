@@ -5,8 +5,31 @@ on:
   pull_request:
 
 jobs:
+  codestyle:
+    name: Check codestyle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install dev dependencies
+        run: uv sync --locked
+
+      - name: Lint with ruff
+        run: uv run --locked ruff check .
+
+      - name: Format check with ruff
+        run: uv run --locked ruff format --check .
+
   test:
     name: Run unit tests
+    needs: codestyle
     runs-on: ubuntu-latest
 
     steps:
@@ -27,6 +50,7 @@ jobs:
 
   postgres-integration:
     name: PostgreSQL integration
+    needs: test
     runs-on: ubuntu-latest
     services:
       postgres:
