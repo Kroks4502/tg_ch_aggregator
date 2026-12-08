@@ -75,20 +75,39 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml logs -f backend
 | `make stop` | Stop development containers and keep their data |
 | `make lint` | Run Ruff lint and formatting checks |
 | `make pre-commit` | Run the configured hooks on all tracked files. Hooks may apply fixes. |
-| `make test-forwarding` | Run the live Telegram forwarding tests with settings from `.env` |
+| `make test-integration` | Run PostgreSQL integration tests with simulated Telegram clients |
+| `make test-forwarding` | Run the live Telegram forwarding smoke tests with settings from `.env` |
 
-#### Test forwarding in Telegram
+#### Telegram smoke tests
 
-Run the full development stack with `DEVELOP_MODE=1`. Configure a dedicated test source in rewrite mode and link
-it to a test category. Set `TEST_TELEGRAM_SOURCE_CHANNEL_ID` and `TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID` to their
-channel IDs. Set `TEST_TELEGRAM_BOT_TOKEN` to a separate Bot API bot that can post in the source, edit messages in
-the destination, and receive channel updates via polling. Then run `make test-forwarding`.
+Start the full development stack with `make start` and `DEVELOP_MODE=1`. Set the two test channel IDs in `-100…`
+format and set `TEST_TELEGRAM_BOT_TOKEN` to a dedicated Bot API bot. Give it permission to post in the source and
+edit in the destination. The backend's Telethon account also needs access to the source and permission to publish,
+edit and delete its posts in the destination.
 
-To also test **Add source** and **Check post** through the menu, set `TEST_TELEGRAM_APP_BOT_USERNAME` to the bot
-running in the development stack, and `TEST_TELEGRAM_USER_SESSION` to a separate authorized Telethon `.session`
-file. That account needs access to the test source and administrator rights in the app. Place the test category
-on the first page of **Categories**. The scenario re-adds the test source to that category and posts test messages.
-Tests with missing Telegram settings are skipped.
+Run `make prepare-test-forwarding` once to create the test category and source in the local development database.
+It reuses an existing route that matches the configuration and rejects a conflicting source. If you just created
+the route while the backend was running, restart the backend to refresh its source cache. Then run
+`make test-forwarding`. The local smoke commands check that the backend is running, then verify channel permissions and the route before posting. Post-deploy CI
+runs the same forwarding smoke tests only when the repository variable `RUN_TELEGRAM_SMOKE_TESTS=true`
+is set and deployment succeeded. Configure the three `TEST_TELEGRAM_*` forwarding secrets in GitHub and set up
+the route in dedicated test channels first. The smoke tests check the bot's access and polling before they publish.
+If a check fails, the smoke job reports a failure without rolling back the deployment.
+
+Run `make test-forwarding-menu` to exercise **Add source** and **Check post**. Set
+`TEST_TELEGRAM_APP_BOT_USERNAME` to the running application bot and `TEST_TELEGRAM_USER_SESSION` to a separate,
+authorized Telethon session. Its account needs access to both test channels and administrator rights in the
+application. Put the test category on the first page of **Categories**. When the session is configured, the
+forwarding smoke tests also use it to verify deletion by reading the destination message.
+
+#### Test forwarding with PostgreSQL
+
+Set `TEST_POSTGRES_URL` to an async SQLAlchemy URL such as
+`postgresql+asyncpg://test:test@127.0.0.1:5432/test_forwarding` and run `make test-integration`.
+The database user needs permission to create schemas. The test creates a temporary schema, applies Alembic
+migrations and verifies message history after publishing, editing and deleting with a simulated Telegram client.
+The schema is dropped at the end. CI runs unit and integration tests on pull requests and before deployment. The integration job uses its own
+PostgreSQL 18 service. Both jobs must pass before the deploy workflow builds and publishes an image.
 
 #### Generate load in a test channel
 

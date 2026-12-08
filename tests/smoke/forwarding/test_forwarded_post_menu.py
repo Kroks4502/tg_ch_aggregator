@@ -1,34 +1,12 @@
 import asyncio
-from pathlib import Path
+import os
 
 import pytest
-import pytest_asyncio
-from telethon import TelegramClient, types
+from telethon import types
 
 from common.links import get_message_link
-from tests.integration.conftest import _env_or_skip
 
 from .common import MESSAGE_TIMEOUT, create_fingerprint, last_update_id, wait_for_message
-
-
-@pytest_asyncio.fixture(loop_scope="session")
-async def menu_user():
-    session_path = Path(_env_or_skip("TEST_TELEGRAM_USER_SESSION")).expanduser().resolve()
-    if session_path == Path("sessions/telethon-user.session").resolve() or not session_path.is_file():
-        pytest.fail("TEST_TELEGRAM_USER_SESSION must point to a separate, authorized Telethon session file")
-
-    client = TelegramClient(
-        str(session_path),
-        int(_env_or_skip("TELEGRAM_API_ID")),
-        _env_or_skip("TELEGRAM_API_HASH"),
-    )
-    try:
-        await client.connect()
-        if not await client.is_user_authorized():
-            pytest.fail("The test user session is not authorized")
-        yield client
-    finally:
-        await client.disconnect()
 
 
 async def _wait_for_reply(client, peer, after, check, step):
@@ -50,9 +28,16 @@ async def _wait_for_button(client, peer, after, data):
     return await _wait_for_reply(client, peer, after, has_button, data.decode())
 
 
+@pytest.mark.telegram_menu
 @pytest.mark.asyncio(loop_scope="session")
-async def test_add_source_and_check_post_from_forward(menu_user, bot, source_channel, aggregator_channel):
-    peer = await menu_user.get_input_entity(_env_or_skip("TEST_TELEGRAM_APP_BOT_USERNAME"))
+async def test_add_source_and_check_post_from_forward(telegram_user, bot, source_channel, aggregator_channel):
+    if telegram_user is None:
+        pytest.skip("TEST_TELEGRAM_USER_SESSION is not set")
+    menu_user = telegram_user
+    username = os.getenv("TEST_TELEGRAM_APP_BOT_USERNAME")
+    if not username:
+        pytest.skip("TEST_TELEGRAM_APP_BOT_USERNAME is not set")
+    peer = await menu_user.get_input_entity(username)
     await menu_user.get_dialogs()  # Populate the peer cache for private channel IDs.
     source = await menu_user.get_input_entity(source_channel)
 
