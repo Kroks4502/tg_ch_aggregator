@@ -7,6 +7,7 @@ from aiogram.types import CallbackQuery, Chat, Message, MessageOriginChannel, Up
 
 from main import _load_bot_handlers
 from models import MessageHistory
+from plugins.bot.fsm_storage import ExpiringMemoryStorage
 from plugins.bot.handlers.option import check_post
 from plugins.bot.menu import Menu
 
@@ -53,7 +54,7 @@ async def test_forwarded_post_returns_history_status(mocker, fields, expected):
 
 
 async def test_check_post_menu_accepts_forwarded_text_starting_with_a_slash(mocker):
-    dispatcher = Dispatcher()
+    dispatcher = Dispatcher(storage=ExpiringMemoryStorage(ttl=3600))
     _load_bot_handlers(dispatcher)
     mocker.patch("plugins.bot.middlewares.admin.is_admin", return_value=True)
     mocker.patch.object(CallbackQuery, "answer", new_callable=AsyncMock)
