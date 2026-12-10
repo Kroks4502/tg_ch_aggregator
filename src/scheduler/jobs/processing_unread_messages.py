@@ -1,57 +1,67 @@
 import logging
-from operator import attrgetter
 
-from pyrogram.types import Message
+from sqlalchemy import select
+from telethon.types import MessageService
 
-from clients import user_client
+from db import AsyncSessionLocal
 from models import Source
-from plugins.user.sources_monitoring.new_message import new_message
+from plugins.user.sources_monitoring.new_message import handle_new_messages
+from plugins.user.sources_monitoring.service_message import on_service_message
 
 logger = logging.getLogger(__name__)
 
 
-async def processing_unread_messages_job():
+async def processing_unread_messages_job(telethon_user_client):
     """Обработка непрочитанных сообщений UserBot."""
     logger.debug("Starting job...")
-    unread_messages = await get_unread_messages()
-    logger.info(f"Found {len(unread_messages)} unread messages")
-    for message in sorted(unread_messages, key=attrgetter("date")):
-        logger.info(f"Processing message {message.id}...")
-        await new_message(user_client, message)
+    groups = await _get_unread_message_groups(telethon_user_client)
+    logger.info("Found %d message groups (singles + albums)", len(groups))
+    for messages in groups:
+        logger.debug("Processing group of %d message(s), first id=%s", len(messages), messages[0].id)
+        if isinstance(messages[0], MessageService):
+            await on_service_message(telethon_user_client, messages[0])
+        else:
+            await handle_new_messages(telethon_user_client, messages)
     logger.debug("Job completed")
 
 
-async def get_unread_messages() -> list[Message]:
+async def _get_unread_message_groups(telethon_user_client) -> list[list]:
     """
-    Получить непрочитанные сообщения UserBot.
-    Возвращается только по одному сообщению каждой медиа-группы.
+    Получить непрочитанные сообщения из источников, сгруппированные по альбомам.
+
+    Возвращает список групп, каждая группа = [message] для одиночного
+    или [msg1, msg2, ...] для альбома, отсортированный по дате первого сообщения.
     """
     logger.debug("Getting unread messages...")
 
-    sources_ids = {
-        source.id
-        for source in Source.select(Source.id).where(Source.is_deleted == False)
-    }
+    async with AsyncSessionLocal() as session:
+        rows = await session.scalars(select(Source.id).where(Source.is_deleted.is_(False)))
+        sources_ids: set[int] = set(rows.all())
 
-    unread_messages = []
-    async for dialog in user_client.get_dialogs():
-        if dialog.unread_messages_count == 0 or dialog.chat.id not in sources_ids:
+    albums: dict[tuple[int, int], list] = {}
+    singles: list[list] = []
+
+    async for dialog in telethon_user_client.iter_dialogs():
+        if dialog.unread_count == 0 or dialog.id not in sources_ids:
             continue
-        logger.debug(
-            f"Dialog {dialog.chat.id} has {dialog.unread_messages_count} unread messages"
-        )
+        logger.debug("Dialog %s has %d unread messages", dialog.id, dialog.unread_count)
 
-        media_group_ids = set()
-        async for message in user_client.get_chat_history(
-            chat_id=dialog.chat.id,
-            limit=dialog.unread_messages_count,
-        ):
-            if not message.media_group_id:
-                unread_messages.append(message)
-                continue
+        oldest = None
+        async for msg in telethon_user_client.iter_messages(dialog.id, limit=dialog.unread_count):
+            oldest = msg
+            if not getattr(msg, "grouped_id", None):
+                singles.append([msg])
+            else:
+                albums.setdefault((msg.chat_id, msg.grouped_id), []).append(msg)
 
-            if message.media_group_id not in media_group_ids:
-                media_group_ids.add(message.media_group_id)
-                unread_messages.append(message)
+        # Окно непрочитанных может начинаться в середине альбома.
+        if oldest and getattr(oldest, "grouped_id", None):
+            album = albums[(oldest.chat_id, oldest.grouped_id)]
+            async for msg in telethon_user_client.iter_messages(dialog.id, max_id=oldest.id, limit=9):
+                if getattr(msg, "grouped_id", None) != oldest.grouped_id:
+                    break
+                album.append(msg)
 
-    return unread_messages
+    album_groups = [sorted(msgs, key=lambda m: m.id) for msgs in albums.values()]
+    all_groups = singles + album_groups
+    return sorted(all_groups, key=lambda msgs: msgs[0].date)

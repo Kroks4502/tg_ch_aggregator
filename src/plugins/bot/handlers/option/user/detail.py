@@ -1,4 +1,5 @@
-from clients import user_client
+import clients
+from db import AsyncSessionLocal
 from models import User
 from plugins.bot import router
 from plugins.bot.constants.settings import FORMAT_TIMESTAMP
@@ -16,9 +17,11 @@ from plugins.bot.utils.links import get_user_formatted_link
 @router.page(path=r"/u/\d+/")
 async def user_detail(menu: Menu):
     user_id = menu.path.get_value("u")
-    user_obj = User.get(user_id)
 
-    if user_id != user_client.me.id:
+    async with AsyncSessionLocal() as session:
+        user_obj = await session.get(User, user_id)
+
+    if user_id != clients.userbot_me_id:
         if user_obj.is_admin:
             menu.add_row_button("Разжаловать", "demote")
         else:

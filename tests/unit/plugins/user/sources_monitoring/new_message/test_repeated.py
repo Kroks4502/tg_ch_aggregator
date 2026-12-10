@@ -31,7 +31,6 @@ async def test_repeated_message(
 
     setup_json_loads(mocker)
     mock_source = setup_source(mocker)
-    mock_source = mock_source.get()
 
     repeat_history_id = 1
     setup_repeated(mocker, repeat_history_id)

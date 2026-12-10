@@ -1,5 +1,7 @@
-from pyrogram.types import Message
+from aiogram.types import Message
+from sqlalchemy import select
 
+from db import AsyncSessionLocal
 from models import Source
 from plugins.bot import router, validators
 from plugins.bot.constants.settings import MAX_LENGTH_SOURCE_ALIAS
@@ -20,10 +22,8 @@ async def edit_alias_waiting_input(
     validators.text_length_less_than(message, MAX_LENGTH_SOURCE_ALIAS)
 
     source_id = menu.path.get_value("s")
-    source_obj = Source.get(
-        id=source_id,
-        is_deleted=False,
-    )
+    async with AsyncSessionLocal() as session:
+        source_obj = await session.scalar(select(Source).where(Source.id == source_id, Source.is_deleted.is_(False)))
 
     if message.text == source_obj.title:
         source_obj.title_alias = None
@@ -31,7 +31,10 @@ async def edit_alias_waiting_input(
     else:
         source_obj.title_alias = message.text
         action = f"получил псевдоним **{source_obj.title_alias}**"
-    source_obj.save()
+
+    async with AsyncSessionLocal() as session:
+        session.add(source_obj)
+        await session.commit()
 
     return await get_source_menu_success_text(source_id=source_id, action=action)
 

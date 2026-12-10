@@ -1,41 +1,77 @@
-name: Unit Tests
+name: Automated tests
 
 on:
-  push:
-    branches:
-      - "**"
+  workflow_call:
   pull_request:
-    branches:
-      - main
 
 jobs:
+  codestyle:
+    name: Check codestyle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install dev dependencies
+        run: uv sync --locked
+
+      - name: Lint with ruff
+        run: uv run --locked ruff check .
+
+      - name: Format check with ruff
+        run: uv run --locked ruff format --check .
+
   test:
     name: Run unit tests
+    needs: codestyle
     runs-on: ubuntu-latest
 
     steps:
       - name: Check out the repo
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.13"
-
-      - name: Cache pip dependencies
-        uses: actions/cache@v3
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements*.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          python-version: "3.14"
+          enable-cache: true
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt
+        run: uv sync --locked
 
       - name: Run unit tests
-        run: |
-          pytest tests/unit/ -v --tb=short --strict-markers
+        run: uv run --locked pytest tests/unit/ -v --tb=short --strict-markers
+
+  postgres-integration:
+    name: PostgreSQL integration
+    needs: test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: test_forwarding
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d test_forwarding"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgresql+asyncpg://test:test@127.0.0.1:5432/test_forwarding
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv run --locked pytest tests/integration

@@ -1,3 +1,4 @@
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -12,7 +13,9 @@ from plugins.bot.menu import Menu
 @router.page(path=ALERT_RULE_DETAIL_PATH.format(rule_id=r"\d+"))
 async def detail_alert_rule(menu: Menu):
     rule_id = menu.path.get_value("r")
-    rule_obj: AlertRule = AlertRule.get(rule_id)
+
+    async with AsyncSessionLocal() as session:
+        rule_obj = await session.get(AlertRule, rule_id)
 
     if rule_obj.type == "regex":
         menu.add_button.edit()

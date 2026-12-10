@@ -1,10 +1,10 @@
 # Telegram Channel Aggregator
 
 [![Deploy Telegram Channel Aggregator](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/deploy.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/deploy.yml)
-[![codestyle](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/codestyle.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/codestyle.yml)
+[![Automated checks](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/Kroks4502/tg_ch_aggregator/actions/workflows/unit-tests.yml)
 
 [![Python][Python-badge]][Python-url]
-[![Pyrogram][Pyrogram-badge]][Pyrogram-url]
+[![Telethon][Telethon-badge]][Telethon-url]
 [![Postgres][Postgres-badge]][Postgres-url]
 [![Docker][Docker-badge]][Docker-url]
 
@@ -23,11 +23,8 @@ Create your own news feeds from Telegram channels!
 
 ### Prerequisites
 
-- Docker 24.0.0 or higher
-- Docker Compose 2.25.0 or higher
-- PostgreSQL 14 or higher
-- Python 3.10 or higher
-- Pyrogram 2.0
+- Docker 24.0.0 or higher, Docker Compose 2.25.0 or higher, and `make`
+- `uv` and Python 3.14 or higher for local lint and pre-commit checks
 - Telegram API credentials
 
 ### Telegram App Setup
@@ -38,63 +35,107 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
 
 ### Quick Start Development
 
-1. **Clone the Repository**
+Run these commands from the repository root. On the first setup, copy the environment template:
 
-   ```bash
-   git clone https://github.com/Kroks4502/tg_ch_aggregator.git
-   cd tg_ch_aggregator
-   ```
+```bash
+cp .env.template .env
+```
 
-2. **Configure Environment Variables**
+If `.env` already exists, edit it in place. Fill in `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_BOT_TOKEN`.
+Keep `POSTGRES_HOST=postgres` and `POSTGRES_PORT=5432` for the PostgreSQL service in development Compose. Use a
+separate bot token if production is already polling Telegram.
 
-   Create a [.env](.env.template) file in the root directory with the following content:
+**Bot menus and commands.** Set `DEVELOP_MODE=bot` in `.env` and run:
 
-   ```env
-   # Telegram API credentials
-   TELEGRAM_API_ID=
-   TELEGRAM_API_HASH=
-   TELEGRAM_BOT_TOKEN=
-   
-   # PostgreSQL credentials
-   POSTGRES_DB=tgbot
-   POSTGRES_USER=tgbot
-   POSTGRES_PASSWORD=tgbot
-   POSTGRES_HOST=postgres
-   POSTGRES_PORT=5432
+```bash
+make start
+```
 
-   # Development mode for expand logs
-   # Set to 1 for only expand logs
-   # Set to "bot" for start bot only (without user client)
-   # Empty value for production
-   DEVELOP_MODE=
+This mode runs without a Telethon session and skips userbot and scheduler tasks.
 
-   # Optional. Rows in message_history older than this many months are purged nightly (scheduler).
-   # Default 6, minimum 1. Omit to use the default.
-   # MESSAGE_HISTORY_RETENTION_MONTHS=6
+**Full aggregator.** Set `DEVELOP_MODE=1` in `.env`. On the first run, or if `sessions/telethon-user.session`
+is missing, create a session. Enter your phone number, Telegram confirmation code, and two-step verification
+password if enabled.
 
-   # Integration tests credentials
-   # Bot should be added to channels as administrator
-   # Recommended not to use the same bot as the main bot, because it can cause throttling
-   TEST_TELEGRAM_BOT_TOKEN=
-   TEST_TELEGRAM_SOURCE_CHANNEL_ID=
-   TEST_TELEGRAM_AGGREGATOR_CHANNEL_ID=
-   ```
+```bash
+make create-session
+make start
+```
 
-3. **Create Telegram sessions (this will be interactive)**
+In both modes, `make start` builds the backend, starts PostgreSQL, and applies database migrations during startup.
+To watch backend logs, run:
 
-   - Enter User phone number
-   - Enter confirmation code
-   - Enter two-step verification password (if it's enabled)
+```bash
+docker compose --env-file .env -f docker/docker-compose.dev.yml logs -f backend
+```
 
-   ```shell
-   ./docker/docker-dev-run.sh create_sessions
-   ```
+| Command | Purpose |
+| --- | --- |
+| `make` | List available targets |
+| `make stop` | Stop development containers and keep their data |
+| `make lint` | Run Ruff lint and formatting checks |
+| `make pre-commit` | Run the configured hooks on all tracked files. Hooks may apply fixes. |
+| `make test-integration` | Run PostgreSQL integration tests with simulated Telegram clients |
+| `make test-forwarding` | Run the live Telegram forwarding smoke tests with settings from `.env` |
 
-4. **Start the main application**
+#### Telegram smoke tests
 
-   ```shell
-   ./docker/docker-dev-run.sh start
-   ```
+Start the full development stack with `make start` and `DEVELOP_MODE=1`. Set the two test channel IDs in `-100…`
+format and set `TEST_TELEGRAM_BOT_TOKEN` to a dedicated Bot API bot. Give it permission to post in the source and
+edit in the destination. The backend's Telethon account also needs access to the source and permission to publish,
+edit and delete its posts in the destination.
+
+Run `make prepare-test-forwarding` once to create the test category and source in the local development database.
+It reuses an existing route that matches the configuration and rejects a conflicting source. If you just created
+the route while the backend was running, restart the backend to refresh its source cache. Then run
+`make test-forwarding`. The local smoke commands check that the backend is running, then verify channel permissions and the route before posting. Post-deploy CI
+runs the same forwarding smoke tests only when the repository variable `RUN_TELEGRAM_SMOKE_TESTS=true`
+is set and deployment succeeded. Configure the three `TEST_TELEGRAM_*` forwarding secrets in GitHub and set up
+the route in dedicated test channels first. The smoke tests check the bot's access and polling before they publish.
+If a check fails, the smoke job reports a failure without rolling back the deployment.
+
+Run `make test-forwarding-menu` to exercise **Add source** and **Check post**. Set
+`TEST_TELEGRAM_APP_BOT_USERNAME` to the running application bot and `TEST_TELEGRAM_USER_SESSION` to a separate,
+authorized Telethon session. Its account needs access to both test channels and administrator rights in the
+application. Put the test category on the first page of **Categories**. When the session is configured, the
+forwarding smoke tests also use it to verify deletion by reading the destination message.
+
+#### Test forwarding with PostgreSQL
+
+Set `TEST_POSTGRES_URL` to an async SQLAlchemy URL such as
+`postgresql+asyncpg://test:test@127.0.0.1:5432/test_forwarding` and run `make test-integration`.
+The database user needs permission to create schemas. The test creates a temporary schema, applies Alembic
+migrations and verifies message history after publishing, editing and deleting with a simulated Telegram client.
+The schema is dropped at the end. On pull requests and before deployment, CI runs Ruff, unit tests and integration tests in sequence. The integration job uses its own
+PostgreSQL 18 service. All three jobs must pass before the deploy workflow builds and publishes an image.
+
+#### Generate load in a test channel
+
+Run the load script with a separate Telegram account that can post, edit, and delete its messages in the test source.
+It reuses `sessions/flood_telethon.session` by default and prompts for authorization on the first run.
+
+```bash
+uv run --locked --env-file .env tests/load/telegram_flood.py \
+  --chat @test_source --count 12 --concurrency 3 --interval 1 --action-delay 3
+```
+
+Each cycle publishes text, a photo, a two-photo album, and a poll. It then edits the text and the photo and album
+captions (including both album photos), closes the poll, and deletes the posts it created. By default it
+deletes the first photo separately and waits `--action-delay` seconds before cleaning up the second. Use
+`--album-delete all` to delete both photos in a single request. `--count` is the total number of cycles and
+`--concurrency` caps the number running at once through the same Telegram session. `--interval` applies within
+each cycle. Posts to the source are sent one at a time so concurrent cycles cannot interleave the photos of an album.
+Use `--chat=-100…`
+for a private test channel and `--publish-only` to leave fresh posts for the unread-message recovery test.
+The script logs source message IDs. The aggregator forwards native polls even when rewrite mode is enabled.
+
+### Upgrading an existing PostgreSQL volume to 18
+
+The dev and standalone Compose configurations use `postgres:18-alpine` and mount the data volume at
+`/var/lib/postgresql`. For an existing PostgreSQL 15 volume, take a logical backup while PostgreSQL 15
+is still running, then restore it into a fresh PostgreSQL 18 volume or use `pg_upgrade`. Keep the old
+volume until the migrated database is verified. Alembic handles the application schema after the database
+upgrade. The production Compose configuration uses the external PostgreSQL instance.
 
 ### Deployment
 
@@ -105,6 +146,23 @@ To set up your Telegram bot and obtain necessary credentials, follow these steps
 | `docker/docker-compose.prod.yml` | Deploy on [vps-platform](https://github.com/nzvekov/vps-platform) — uses shared Postgres on the `platform` Docker network |
 | `docker/docker-compose.full.yml` | Standalone deploy with its own Postgres — fallback for a plain VPS without vps-platform |
 | `docker/docker-compose.dev.yml` | Local development |
+
+#### Menu conversation state
+
+Set `FSM_STORAGE=memory` (default) for a local or standalone deployment. To use the shared Redis
+service on vps-platform, reserve a Redis database in the platform's app registry and obtain app
+credentials. Set the GitHub Actions repository variable `APP_FSM_STORAGE=redis` and secret
+`APP_REDIS_URL` to a URL in the form `redis://<user>:<password>@redis:6379/<db>`.
+For a manual Compose deployment, use `FSM_STORAGE` and `REDIS_URL` in the deployment environment.
+
+`FSM_TTL_SECONDS` defaults to `3600` and accepts a positive integer. For CI deployment use
+`APP_FSM_TTL_SECONDS` to override it. The timeout starts separately when the bot writes the
+state or its data. After expiration, reopen the menu action to start a fresh conversation.
+Memory storage resets whenever the bot restarts. With Redis, conversations can resume after a bot
+restart if their keys are still available. The deploy checks the configured storage before
+replacing the running backend.
+
+#### Deploy with GitHub Actions
 
 The CI workflow uses `docker-compose.prod.yml` by default.
 
@@ -162,23 +220,29 @@ sudo apt update
 sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-4. **Deploy**
+4. **Prepare Telegram and PostgreSQL**
 
-   Run the workflow "[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)"
+   For a database managed by Yoyo, apply all migrations through `022-add-source-is-deleted` from the previous release before deployment. Alembic checks the Yoyo migration records before stamping the baseline. On an empty database, Alembic creates the schema directly.
 
-5. **Create Telegram sessions in Docker container (this will be interactive)**
+5. **Deploy**
 
-   The workflow "[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)" will start the container `create_sessions` and wait for the authorization parameters if don't have session files.
+   Run or rerun the workflow “[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)”.
 
-   On the **deploy server** (SSH session as the deploy user), check the latest logs:
-   ```shell
-   docker logs --tail 20 tg_ch_aggregator-create_sessions-1
-   ```
+   If the Telethon session is missing or fails validation, the **Deploy to server** step waits up to
+   10 minutes. When the workflow log asks for authorization, SSH into the deploy server and attach
+   to the setup container. Prefix the command with `sudo` if needed.
 
-   Still on the server, attach to the container; in **that** terminal, enter the interactive prompts (phone number, confirmation code, two-step password if enabled):
    ```shell
    docker attach tg_ch_aggregator-create_sessions-1
    ```
+
+   Enter the userbot account's phone number, Telegram code, and two-step verification password if
+   enabled. The setup container uses the deployment credentials and stores `telethon-user.session`
+   in the shared session volume.
+
+   After authorization completes, the workflow verifies the saved session before replacing the backend.
+   If the timeout expires or verification fails, rerun the workflow. A valid session allows later deploys
+   to proceed without manual input.
 
 6. **Set up daily restart cron**
 
@@ -213,6 +277,18 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
    sudo systemctl restart ssh
    ```
 
+### Recovering an interrupted publication
+
+The backend records a publication before calling Telegram. If the send outcome is uncertain, the logs show
+`Publication needs reconciliation` with the source and message IDs, and automatic retries skip the unresolved
+message or album. Locate the corresponding rows in `message_history` by `source_id` and `source_message_id`.
+Rows awaiting reconciliation have `data.publication_pending` set to `true`.
+
+Check the destination channel before clearing the flag. If Telegram accepted the publication, restore the
+destination message IDs, whether the messages were rewritten, and the destination group ID for album items. If Telegram did not
+publish anything, clear the flag so the next unread-message scan can retry. Verify the source is still unread
+before relying on that scan.
+
 ## Contributing
 
 Contributions are welcome! Please fork the repository and submit a pull request for any improvements or bug fixes.
@@ -224,8 +300,8 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 [Python-url]: https://www.python.org/
 [Python-badge]: https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54
 
-[Pyrogram-url]: https://docs.pyrogram.org/
-[Pyrogram-badge]: https://img.shields.io/badge/Pyrogram-ff1709?style=for-the-badge&logo=telegram&color=bf431d
+[Telethon-url]: https://docs.telethon.dev/
+[Telethon-badge]: https://img.shields.io/badge/Telethon-ff1709?style=for-the-badge&logo=telegram&color=bf431d
 
 [Postgres-url]: https://www.postgresql.org/
 [Postgres-badge]: https://img.shields.io/badge/postgres-%23316192.svg?style=for-the-badge&logo=postgresql&logoColor=white

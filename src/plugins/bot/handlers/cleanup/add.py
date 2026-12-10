@@ -1,5 +1,7 @@
-from pyrogram.types import Message
+from aiogram.types import Message
+from sqlalchemy import select
 
+from db import AsyncSessionLocal
 from models import GlobalSettings, Source
 from plugins.bot import router, validators
 from plugins.bot.handlers.cleanup.common.utils import (
@@ -18,17 +20,21 @@ async def add_cleanup_regex_waiting_input(
     validators.is_valid_pattern(pattern)
 
     source_id = menu.path.get_value("s")
-    if source_id:
-        source_obj: Source = Source.get(
-            id=source_id,
-            is_deleted=False,
-        )
-        source_obj.cleanup_list.append(pattern)
-        source_obj.save()
-    else:
-        global_settings_obj = GlobalSettings.get(key="cleanup_list")
-        global_settings_obj.value.append(pattern)
-        global_settings_obj.save()
+    async with AsyncSessionLocal() as session:
+        if source_id:
+            source_obj = await session.scalar(
+                select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
+            )
+            source_obj.cleanup_list = list(source_obj.cleanup_list) + [pattern]
+            session.add(source_obj)
+        else:
+            gs = await session.get(GlobalSettings, "cleanup_list")
+            if gs is None:
+                gs = GlobalSettings(key="cleanup_list", value=[])
+                session.add(gs)
+            gs.value = list(gs.value) + [pattern]
+            session.add(gs)
+        await session.commit()
 
     return await get_cleanup_menu_success_text(
         source_id=source_id,
