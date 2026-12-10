@@ -15,6 +15,7 @@ def add_job(job, *args, **kwargs):
         finally:
             _active_jobs.discard(task)
 
+    kwargs.setdefault("name", kwargs.get("id") or job.__name__)
     return scheduler.add_job(tracked_job, *args, **kwargs)
 
 
