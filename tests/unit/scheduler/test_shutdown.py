@@ -23,7 +23,8 @@ async def test_scheduler_shutdown_awaits_job_cleanup(mocker):
             finished.set()
 
     await run.stop_scheduler()
-    scheduler_module.add_job(job)
+    scheduled = scheduler_module.add_job(job, id="startup_cleanup")
+    assert scheduled.name == "startup_cleanup"
     scheduler.start()
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
