@@ -17,10 +17,13 @@ async def processing_unread_messages_job(telethon_user_client):
     groups = await _get_unread_message_groups(telethon_user_client)
     logger.info("Found %d message groups (singles + albums)", len(groups))
     for messages in groups:
-        logger.debug("Processing group of %d message(s), first id=%s", len(messages), messages[0].id)
-        if isinstance(messages[0], MessageService):
-            await on_service_message(telethon_user_client, messages[0])
+        first = messages[0]
+        if isinstance(first, MessageService):
+            await on_service_message(telethon_user_client, first)
         else:
+            logger.info(
+                "Unread Telegram scan: source=%s messages=%s", first.chat_id, [message.id for message in messages]
+            )
             await handle_new_messages(telethon_user_client, messages)
     logger.debug("Job completed")
 

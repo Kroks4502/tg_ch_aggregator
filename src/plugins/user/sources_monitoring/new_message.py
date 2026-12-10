@@ -68,6 +68,7 @@ async def on_new_message(event, album_collector):
 
     message = event.message
     client = event.client
+    log.info("Live Telegram update: source=%s message=%s album=%s", message.chat_id, message.id, message.grouped_id)
 
     # Медиа-группы собираются буфером, одиночные — сразу
     if message.grouped_id is not None:
