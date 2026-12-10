@@ -45,7 +45,7 @@ TELEGRAM_MAX_TEXT_LENGTH = 4096
 
 USER_BOT_NAME = "UserBot"
 
-APP_START_DATETIME = dt.datetime.now()
+APP_START_DATETIME = dt.datetime.now(dt.UTC)
 
 POSTGRES_DB = os.getenv("POSTGRES_DB")
 POSTGRES_USER = os.getenv("POSTGRES_USER")
