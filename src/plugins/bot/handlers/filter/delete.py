@@ -1,3 +1,4 @@
+from db import AsyncSessionLocal
 from models import Filter
 from plugins.bot import router
 from plugins.bot.handlers.filter.common.constants import (
@@ -16,7 +17,9 @@ from plugins.bot.menu import Menu
 @router.page(path=r"/f/\d+/:delete/")
 async def filter_deletion_confirmation(menu: Menu):
     filter_id = menu.path.get_value("f")
-    filter_obj: Filter = Filter.get(filter_id)
+
+    async with AsyncSessionLocal() as session:
+        filter_obj = await session.get(Filter, filter_id)
 
     menu.add_button.confirmation_delete()
 
@@ -33,9 +36,11 @@ async def filter_deletion_confirmation(menu: Menu):
 @router.page(path=r"/f/\d+/:delete/:y/", back_step=3, send_to_admins=True)
 async def delete_filter(menu: Menu):
     filter_id = menu.path.get_value("f")
-    filter_obj: Filter = Filter.get(filter_id)
 
-    filter_obj.delete_instance()
+    async with AsyncSessionLocal() as session:
+        filter_obj = await session.get(Filter, filter_id)
+        await session.delete(filter_obj)
+        await session.commit()
 
     return await get_filter_menu_success_text(
         filter_obj=filter_obj,

@@ -1,5 +1,3 @@
-from pyrogram.types import Message
-
 from alerts.configs import AlertRegexHistory, MatchData
 from common.text import get_words
 from models import AlertHistory
@@ -16,10 +14,7 @@ from plugins.bot.handlers.category.message import (
 from plugins.bot.menu_text import get_menu_text
 from plugins.bot.utils.links import get_channel_formatted_link
 
-FIRING_REGEX_ALERT_RULE_TITLE = (
-    "В категории {category_link} опубликовано сообщение, подходящее "
-    "под паттерн `{pattern}`"
-)
+FIRING_REGEX_ALERT_RULE_TITLE = "В категории {category_link} опубликовано сообщение, подходящее под паттерн `{pattern}`"
 NUMBER_OF_WORDS = 20
 
 
@@ -30,16 +25,13 @@ async def get_alert_regex_message(
 ):
     alert_data = AlertRegexHistory(**alert_obj.data)
 
-    if "_" not in alert_data.message:
-        return ""
-    alert_data.message.pop("_")
-    message = Message(**alert_data.message)
+    message = alert_data.message
 
     menu.add_row_button(
         text=GET_CATEGORY_MESSAGE_BUTTON_TEXT,
         path=GET_CATEGORY_MESSAGE_PATH.format(
             category_id=alert_obj.category_id,
-            message_id=message.id,
+            message_id=message["id"],
         ),
     )
 
@@ -61,7 +53,7 @@ async def get_alert_regex_message(
     return get_menu_text(
         title=title,
         content=_get_short_text(
-            text=message.text or message.caption,
+            text=message.get("text") or message.get("caption") or "",
             match_text=match_data.text,
             match_start=match_data.start,
             match_end=match_data.end,

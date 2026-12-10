@@ -1,6 +1,7 @@
-from pyrogram.types import Message
+from aiogram.types import Message
 
 from alerts.configs import AlertRegexConfig
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router, validators
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -21,14 +22,15 @@ async def edit_regex_alert_rule_waiting_input(
     menu: Menu,
 ):
     rule_id = menu.path.get_value("r")
-    rule_obj = AlertRule.get(rule_id)
-
     pattern = str(message.text)
     validators.is_valid_pattern(pattern)
 
-    old_pattern = rule_obj.config["regex"]
-    rule_obj.config["regex"] = pattern
-    rule_obj.save()
+    async with AsyncSessionLocal() as session:
+        rule_obj = await session.get(AlertRule, rule_id)
+        old_pattern = rule_obj.config["regex"]
+        rule_obj.config = {**rule_obj.config, "regex": pattern}
+        session.add(rule_obj)
+        await session.commit()
 
     return await get_alert_rule_menu_success_text(
         title=SINGULAR_ALERT_RULE_TITLE,
@@ -46,7 +48,8 @@ async def edit_regex_alert_rule_waiting_input(
 )
 async def edit_regex_alert_rule(menu: Menu):
     rule_id = menu.path.get_value("r")
-    rule_obj: AlertRule = AlertRule.get(rule_id)
+    async with AsyncSessionLocal() as session:
+        rule_obj = await session.get(AlertRule, rule_id)
     config = AlertRegexConfig(**rule_obj.config)
     return await get_dialog_text(
         user_id=menu.user.id,

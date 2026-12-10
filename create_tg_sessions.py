@@ -1,46 +1,56 @@
-from clients import bot_client, user_client  # noqa: E402
+"""Create the Telethon user session or check whether the session contains an auth key."""
 
-SUCCESS_MESSAGE_TEXT = (
-    "Sessions for Telegram user `{user_id}` (`{user_username}`) "
-    "and bot `{bot_id}` (`{bot_username}`) are valid"
-)
+import argparse
+import asyncio
+import logging
+import sqlite3
+
+from telethon import TelegramClient
+from telethon.crypto import AuthKey
+from telethon.sessions import MemorySession
+
+from settings import API_HASH, API_ID, SESSIONS_DIR, TELETHON_SESSION_PATH
+
+log = logging.getLogger(__name__)
 
 
-async def create_sessions():
-    """
-    Create sessions and send message from bot to user.
+async def create_telethon_session() -> None:
+    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    async with TelegramClient(str(TELETHON_SESSION_PATH), API_ID, API_HASH) as client:
+        me = await client.get_me()
+        log.info("Userbot authorized (id=%s). Session saved to %s", me.id, TELETHON_SESSION_PATH)
 
-    [!] For sending a message, the user must already have been talking to the bot.
-    [!] When creating a session, you need to go through authorization.
-    """
-    bot_client.plugins = None
-    user_client.plugins = None
 
-    print("\033[93m[bot_client]: Initialize Telegram bot client\033[0m")
-    async with bot_client:
-        print("\033[93m[bot_client]: Get bot info\033[0m")
-        bot_info = await bot_client.get_me()
-        print(bot_info)
+async def check_telethon_session() -> None:
+    try:
+        with sqlite3.connect(f"{TELETHON_SESSION_PATH.as_uri()}?mode=ro", uri=True) as db:
+            saved = db.execute(
+                "SELECT dc_id, server_address, port, auth_key FROM sessions WHERE length(auth_key) > 0 LIMIT 1"
+            ).fetchone()
+    except sqlite3.Error:
+        saved = None
+    if not saved:
+        raise SystemExit("Telethon session is missing or incomplete. Run python create_tg_sessions.py.")
 
-        print("\033[93m[user_client]: Initialize Telegram user client\033[0m")
-        async with user_client:
-            print("\033[93m[user_client]: Get user info\033[0m")
-            user_info = await user_client.get_me()
-            print(user_info)
-
-            print("\033[93m[bot_client]: Send message to user_client\033[0m")
-            message_text = SUCCESS_MESSAGE_TEXT.format(
-                user_id=user_info.id,
-                user_username=user_info.username,
-                bot_id=bot_info.id,
-                bot_username=bot_info.username,
-            )
-            await bot_client.send_message(
-                chat_id=user_info.id,
-                text=message_text,
-            )
-    print(f"\033[92m{message_text}\033[0m")  # noqa: T201
+    dc_id, server_address, port, auth_key = saved
+    session = MemorySession()
+    session.set_dc(dc_id, server_address, port)
+    session.auth_key = AuthKey(auth_key)
+    client = TelegramClient(session, API_ID, API_HASH)
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            raise SystemExit("Telethon session is no longer authorized. Run python create_tg_sessions.py.")
+    finally:
+        await client.disconnect()
 
 
 if __name__ == "__main__":
-    user_client.run(create_sessions())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Verify the saved authorization without prompting")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.check:
+        asyncio.run(check_telethon_session())
+    else:
+        asyncio.run(create_telethon_session())

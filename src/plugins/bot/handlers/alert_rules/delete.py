@@ -1,3 +1,5 @@
+from alerts.rules import delete_rule
+from db import AsyncSessionLocal
 from models import AlertRule
 from plugins.bot import router
 from plugins.bot.handlers.alert_rules.common.constants import (
@@ -16,7 +18,9 @@ from scheduler.jobs.alerts import remove_evaluation_counter_rule_job
 @router.page(path=r"/r/\d+/:delete/")
 async def alert_rule_deletion_confirmation(menu: Menu):
     rule_id = menu.path.get_value("r")
-    rule_obj: AlertRule = AlertRule.get(rule_id)
+
+    async with AsyncSessionLocal() as session:
+        rule_obj = await session.get(AlertRule, rule_id)
 
     menu.add_button.confirmation_delete()
 
@@ -34,12 +38,11 @@ async def alert_rule_deletion_confirmation(menu: Menu):
 @router.page(path=r"/r/\d+/:delete/:y/", back_step=3)
 async def delete_alert_rule(menu: Menu):
     rule_id = menu.path.get_value("r")
-    rule_obj: AlertRule = AlertRule.get(rule_id)
 
-    rule_obj.delete_instance()
-
-    if rule_obj.type == "counter":
-        remove_evaluation_counter_rule_job(alert_rule_obj=rule_obj)
+    try:
+        rule_obj = await delete_rule(rule_id, unschedule=remove_evaluation_counter_rule_job)
+    except ValueError as error:
+        return str(error)
 
     return await get_alert_rule_menu_success_text(
         title=SINGULAR_ALERT_RULE_TITLE,

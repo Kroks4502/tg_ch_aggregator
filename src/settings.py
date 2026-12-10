@@ -15,19 +15,15 @@ def _parse_message_history_retention_months() -> int:
     try:
         months = int(str(raw).strip())
     except ValueError as exc:
-        raise ValueError(
-            "MESSAGE_HISTORY_RETENTION_MONTHS must be a positive integer, "
-            f"got {raw!r}"
-        ) from exc
+        raise ValueError(f"MESSAGE_HISTORY_RETENTION_MONTHS must be a positive integer, got {raw!r}") from exc
     if months < 1:
-        raise ValueError(
-            f"MESSAGE_HISTORY_RETENTION_MONTHS must be >= 1, got {months}"
-        )
+        raise ValueError(f"MESSAGE_HISTORY_RETENTION_MONTHS must be >= 1, got {months}")
     return months
 
 
 BASE_DIR = Path(__file__).parent
 SESSIONS_DIR = BASE_DIR.parent / "sessions"
+TELETHON_SESSION_PATH = SESSIONS_DIR / "telethon-user.session"
 DUMP_MESSAGES_DIR = BASE_DIR.parent / "tests" / "dump_messages"
 DUMP_MESSAGES_DIRS_BY_OPERATION = {
     Operation.NEW: DUMP_MESSAGES_DIR / "new_messages",
@@ -84,8 +80,7 @@ def check_required_env_vars():
     missing_vars = [name for name, value in REQUIRED_ENV_VARS if not value]
     if missing_vars:
         raise ValueError(
-            f"Missing required environment variables: {', '.join(missing_vars)}. "
-            "Please check your .env file."
+            f"Missing required environment variables: {', '.join(missing_vars)}. Please check your .env file."
         )
 
 
@@ -101,6 +96,4 @@ def configure_logging():
 
     if DEVELOP_MODE:
         logging.getLogger().setLevel(logging.DEBUG)
-        logging.getLogger("peewee").setLevel(logging.DEBUG)
-        logging.getLogger("pyrogram").setLevel(logging.INFO)
         logging.getLogger("apscheduler").setLevel(logging.DEBUG)

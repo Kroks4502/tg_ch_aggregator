@@ -2,14 +2,14 @@ name: tg_ch_aggregator
 
 services:
   postgres:
-    image: postgres:15-alpine
+    image: postgres:18-alpine
     restart: always
     ports:
       - "127.0.0.1:5432:5432"
     expose:
       - "5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data:cached
+      - postgres_data:/var/lib/postgresql
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -35,11 +35,12 @@ services:
       TELEGRAM_API_ID: ${TELEGRAM_API_ID}
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      FSM_STORAGE: ${FSM_STORAGE:-memory}
+      FSM_TTL_SECONDS: ${FSM_TTL_SECONDS:-3600}
+      REDIS_URL: ${REDIS_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
-      create_sessions:
-        condition: service_completed_successfully
     volumes:
       - sessions_data:/app/sessions
     restart: unless-stopped
@@ -50,6 +51,7 @@ services:
       retries: 3
 
   create_sessions:
+    profiles: [setup]
     image: ${BACKEND_IMAGE}
     command: python create_tg_sessions.py
     environment:
@@ -67,8 +69,6 @@ services:
       - sessions_data:/app/sessions
     stdin_open: true
     tty: true
-    # For entering the container and entering the authorization parameters:
-    # docker attach tg_ch_aggregator-create_sessions-1
 
 volumes:
   postgres_data:

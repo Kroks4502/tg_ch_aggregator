@@ -1,5 +1,7 @@
-from pyrogram.types import Message
+from aiogram.types import Message
+from sqlalchemy import select
 
+from db import AsyncSessionLocal
 from models import GlobalSettings, Source
 from plugins.bot import router, validators
 from plugins.bot.handlers.cleanup.common.utils import (
@@ -15,26 +17,30 @@ async def edit_cleanup_regex_wait_input(
     menu: Menu,
 ):
     validators.is_text(message)
-
     pattern_new = str(message.text)
     validators.is_valid_pattern(pattern_new)
 
     cleanup_id = menu.path.get_value("cl")
     source_id = menu.path.get_value("s")
-    if source_id:
-        source_obj: Source = (
-            Source.get(id=source_id, is_deleted=False) if source_id else None
-        )
-        cleanup_list = source_obj.cleanup_list
-        pattern_old = cleanup_list[cleanup_id]
-        cleanup_list[cleanup_id] = pattern_new
-        source_obj.save()
-    else:
-        global_settings_obj = GlobalSettings.get(key="cleanup_list")
-        cleanup_list = global_settings_obj.value
-        pattern_old = cleanup_list[cleanup_id]
-        cleanup_list[cleanup_id] = pattern_new
-        global_settings_obj.save()
+
+    async with AsyncSessionLocal() as session:
+        if source_id:
+            source_obj = await session.scalar(
+                select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
+            )
+            new_list = list(source_obj.cleanup_list)
+            pattern_old = new_list[cleanup_id]
+            new_list[cleanup_id] = pattern_new
+            source_obj.cleanup_list = new_list
+            session.add(source_obj)
+        else:
+            gs = await session.get(GlobalSettings, "cleanup_list")
+            new_list = list(gs.value)
+            pattern_old = new_list[cleanup_id]
+            new_list[cleanup_id] = pattern_new
+            gs.value = new_list
+            session.add(gs)
+        await session.commit()
 
     return await get_cleanup_menu_success_text(
         source_id=source_id,
@@ -52,12 +58,15 @@ async def edit_cleanup_regex(menu: Menu):
     cleanup_id = menu.path.get_value("cl")
     source_id = menu.path.get_value("s")
 
-    if source_id:
-        source_obj: Source = Source.get(id=source_id, is_deleted=False)
-        pattern = source_obj.cleanup_list[cleanup_id]
-    else:
-        global_settings_obj = GlobalSettings.get(key="cleanup_list")
-        pattern = global_settings_obj.value[cleanup_id]
+    async with AsyncSessionLocal() as session:
+        if source_id:
+            source_obj = await session.scalar(
+                select(Source).where(Source.id == source_id, Source.is_deleted.is_(False))
+            )
+            pattern = source_obj.cleanup_list[cleanup_id]
+        else:
+            gs = await session.get(GlobalSettings, "cleanup_list")
+            pattern = gs.value[cleanup_id]
 
     return await get_dialog_enter_pattern_text(
         source_id=source_id,
