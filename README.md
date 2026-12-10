@@ -222,20 +222,28 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
 
 4. **Prepare Telegram and PostgreSQL**
 
-   Before the first Telethon deployment, authorize the userbot on the deploy server. Set `BACKEND_IMAGE` to the new image tag and provide the application environment used by Compose, including `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`. The image and Compose file are published by the deploy workflow before its session check.
-
-   ```shell
-   cd /opt/tg_ch_aggregator
-   docker compose -f docker/docker-compose.prod.yml run --rm create_sessions
-   ```
-
-   This creates `telethon-user.session` in the session volume. The aiogram bot uses `TELEGRAM_BOT_TOKEN`.
-
    For a database managed by Yoyo, apply all migrations through `022-add-source-is-deleted` from the previous release before deployment. Alembic checks the Yoyo migration records before stamping the baseline. On an empty database, Alembic creates the schema directly.
 
 5. **Deploy**
 
    Run or rerun the workflow “[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)”.
+
+   If the Telethon session is missing or fails validation, the **Deploy to server** step waits up to
+   10 minutes and prints the command to run on the deploy server. SSH into the server and substitute
+   the setup container name shown in the workflow log. Prefix the command with `sudo` if needed.
+
+   ```shell
+   docker exec -it tg-ch-aggregator-session-RUN_ID-RUN_ATTEMPT \
+     sh -c 'python create_tg_sessions.py && touch /tmp/session-ready'
+   ```
+
+   Enter the userbot account's phone number, Telegram code, and two-step verification password if
+   enabled. The setup container uses the deployment credentials and stores `telethon-user.session`
+   in the shared session volume.
+
+   After authorization completes, the workflow verifies the saved session before replacing the backend.
+   If the timeout expires or verification fails, rerun the workflow. A valid session allows later deploys
+   to proceed without manual input.
 
 6. **Set up daily restart cron**
 
