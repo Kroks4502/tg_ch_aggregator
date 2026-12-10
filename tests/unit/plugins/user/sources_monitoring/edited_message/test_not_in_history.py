@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -14,19 +15,22 @@ from .utils import (
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_telegram_dates", [False, True])
 async def test_not_in_history_message(
     mocker: MockerFixture,
     caplog: LogCaptureFixture,
     client: Mock,
     message: Mock,
+    with_telegram_dates: bool,
 ):
     caplog.set_level(logging.DEBUG)
 
     setup_get_history_obj(mocker, return_value=None)
 
-    message.edit_date = 0
-    message.date = 0
+    message.date = datetime.now(UTC) - timedelta(days=1) if with_telegram_dates else None
+    message.edit_date = message.date + timedelta(minutes=1) if with_telegram_dates else None
     await edited_message.edited_message(client=client, message=message)
 
+    assert "MessageUnknownError" not in caplog.text
     assert "Источник 0 изменил сообщение 0, его нет в истории" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)

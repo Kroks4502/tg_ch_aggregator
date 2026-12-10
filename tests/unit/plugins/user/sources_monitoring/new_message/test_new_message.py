@@ -145,3 +145,47 @@ async def test_native_poll_is_forwarded_and_tracked_in_rewrite_mode(mocker, clie
     assert history.category_message_id == 42
     assert history.category_message_rewritten is False
     client.send_read_acknowledge.assert_awaited_once_with(message.chat_id, max_id=message.id)
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_flood_wait_retries_publication_or_clears_reservation_on_shutdown(mocker, client, message, interrupted):
+    from asyncio import CancelledError
+
+    from telethon.errors import FloodWaitError
+
+    from common.db_json_fields import PENDING_PUBLICATION
+    from plugins.user.utils import telethon_helpers
+
+    source = setup_source(mocker)
+    source.is_rewrite = False
+    setup_repeated(mocker, None)
+    setup_filtered(mocker, None)
+    setup_check_regex_alert(mocker)
+    save = setup_history_save(mocker)
+    sent = Mock(id=42, grouped_id=None, date=None, edit_date=None)
+    client.forward_messages = mocker.AsyncMock(side_effect=[FloodWaitError(request=None, capture=65), [sent]])
+
+    async def wait(seconds):
+        assert seconds == 65
+        assert save.call_args.args[0].data[PENDING_PUBLICATION] is True
+        client.send_read_acknowledge.assert_not_awaited()
+        if interrupted:
+            raise CancelledError
+
+    delay = mocker.patch.object(telethon_helpers.asyncio, "sleep", side_effect=wait)
+
+    if interrupted:
+        with pytest.raises(CancelledError):
+            await new_message(client, message)
+        assert client.forward_messages.await_count == 1
+        client.send_read_acknowledge.assert_not_awaited()
+    else:
+        await new_message(client, message)
+        assert client.forward_messages.await_count == 2
+        assert client.forward_messages.await_args_list[0] == client.forward_messages.await_args_list[1]
+        assert save.call_args.args[0].category_message_id == 42
+        client.send_read_acknowledge.assert_awaited_once()
+
+    delay.assert_awaited_once_with(65)
+    assert PENDING_PUBLICATION not in save.call_args.args[0].data
+    assert not blocking_messages.get(message.chat_id)

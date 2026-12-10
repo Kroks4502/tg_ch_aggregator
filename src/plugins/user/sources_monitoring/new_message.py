@@ -37,6 +37,7 @@ from plugins.user.types import Operation
 from plugins.user.utils.cleanup import cleanup_message
 from plugins.user.utils.dump import dump_message
 from plugins.user.utils.telethon_helpers import (
+    PublicationWaitInterrupted,
     copy_message,
     forward_messages,
     get_fwd_origin,
@@ -104,6 +105,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     exc = None
     reserved = False
     finished = False
+    rate_limited = False
     try:
         blocked = set_blocking(
             operation=NEW,
@@ -193,6 +195,12 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         return
     except (MessageBlockedByIdError, MessageBlockedByMediaGroupError):
         return
+    except PublicationWaitInterrupted:
+        rate_limited = True
+        raise
+    except telethon_errors.FloodWaitError as error:
+        rate_limited = True
+        log.warning("Telegram rate limited source %s message %s: %s", first_msg.chat_id, first_msg.id, error)
     except MessageBaseError as e:
         exc = e
     except telethon_errors.MessageIdInvalidError as error:
@@ -216,7 +224,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         known_failure = exc is not None and not isinstance(exc, MessageUnknownError)
         for history_obj in history.values():
             data = history_obj.data.copy()
-            if history_obj.category_message_id is not None or known_failure:
+            if history_obj.category_message_id is not None or known_failure or rate_limited:
                 data.pop(PENDING_PUBLICATION, None)
             if exc:
                 data["first_message"] = {**data["first_message"], "exception": exc.to_dict()}
@@ -232,7 +240,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             if blocked is not None:
                 blocked.remove(value=first_msg.grouped_id or first_msg.id)
 
-        if reserved and not (finished or known_failure):
+        if reserved and not (finished or known_failure or rate_limited):
             log.error("Publication needs reconciliation for source %s message %s", first_msg.chat_id, first_msg.id)
 
         if finished or known_failure:
