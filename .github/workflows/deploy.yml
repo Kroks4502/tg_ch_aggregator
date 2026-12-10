@@ -101,7 +101,7 @@ jobs:
             docker pull "$BACKEND_IMAGE"
 
             compose() {
-              docker compose -f docker/docker-compose.prod.yml "$@"
+              docker compose --project-name tg_ch_aggregator -f docker/docker-compose.prod.yml "$@"
             }
 
             compose run --rm --no-deps -T backend --check-migrations
@@ -112,23 +112,19 @@ jobs:
             }
 
             if ! check_session; then
-              setup_container="tg-ch-aggregator-session-${{ github.run_id }}-${{ github.run_attempt }}"
-              compose run -d --rm --no-deps --name "$setup_container" create_sessions sleep 660
-              trap 'docker stop --time 0 "$setup_container" >/dev/null 2>&1 || true' EXIT
+              setup_container=tg_ch_aggregator-create_sessions-1
+              trap 'compose rm -sf create_sessions >/dev/null 2>&1 || true' EXIT
+              compose up -d --no-deps --force-recreate create_sessions
 
               echo "Telegram authorization required on the VPS within 10 minutes:"
-              echo "docker exec -it $setup_container sh -c 'python create_tg_sessions.py && touch /tmp/session-ready'"
-              deadline=$(($(date +%s) + 600))
-              until docker exec "$setup_container" test -f /tmp/session-ready; do
-                if [ "$(date +%s)" -ge "$deadline" ]; then
-                  echo "Timed out waiting for Telegram authorization. The backend was not replaced."
-                  exit 1
-                fi
-                sleep 5
-              done
+              echo "docker attach $setup_container"
+              if ! setup_status=$(timeout 615s docker wait "$setup_container") || [ "$setup_status" != 0 ]; then
+                echo "Telegram authorization failed or timed out. The backend was not replaced."
+                exit 1
+              fi
 
               check_session
-              docker stop --time 0 "$setup_container" >/dev/null
+              compose rm -f create_sessions
               trap - EXIT
             fi
             docker compose -f docker/docker-compose.prod.yml up -d backend
