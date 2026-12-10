@@ -46,7 +46,7 @@ async def on_deleted_messages(event: MessageDeleted.Event):
 
 async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
     """Обработать одно удалённое сообщение."""
-    log.debug("Источник %s удалил сообщение %s", chat_id, msg_id)
+    log.debug("Source %s deleted message %s", chat_id, msg_id)
 
     # Создаём минимальный объект сообщения для dump и исключений
     minimal_msg = builtin_types.SimpleNamespace(
@@ -89,7 +89,7 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
             history_obj.category_message_id = None
 
             log.info(
-                "Источник %s удалил сообщение %s → удалено из категории",
+                "Source %s message %s deleted from category",
                 chat_id,
                 msg_id,
             )

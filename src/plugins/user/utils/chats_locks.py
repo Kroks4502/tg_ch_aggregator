@@ -21,7 +21,7 @@ class MessagesLocks:
 
     def add(self, value):
         logging.info(
-            "Добавлена блокировка %s для чата %s %s",
+            "Acquired %s lock for chat %s (value=%s)",
             self.__name,
             self.__chat_id,
             value,
@@ -31,7 +31,7 @@ class MessagesLocks:
     def remove(self, value):
         try:
             logging.info(
-                "Снята блокировка %s для чата %s %s",
+                "Released %s lock for chat %s (value=%s)",
                 self.__name,
                 self.__chat_id,
                 value,
@@ -42,7 +42,7 @@ class MessagesLocks:
                 del self.__chats[self.__chat_id]
         except KeyError:
             logging.warning(
-                ("Не удалось снять блокировку %s для чата %s со значением %s. Текущие блокировки: %s"),
+                ("Could not release %s lock for chat %s (value=%s). Current locks: %s"),
                 self.__name,
                 self.__chat_id,
                 value,

@@ -165,6 +165,7 @@ replacing the running backend.
 #### Deploy with GitHub Actions
 
 The CI workflow uses `docker-compose.prod.yml` by default.
+Pushes and manual runs can deploy from `main` or from a release branch named `deploy/<release>`.
 
 1. **Fork the repository**
 

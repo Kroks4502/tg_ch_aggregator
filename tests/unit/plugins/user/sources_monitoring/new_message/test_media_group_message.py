@@ -79,7 +79,7 @@ async def test_media_group_message(
 
     assert len(blocking_messages.get(key=media_group_message.chat.id)) == 0
 
-    assert "Источник 0 отправил сообщение 0 (album=True)" in caplog.text
+    assert "Source 0 posted message 0 (album=True)" in caplog.text
     default_new_message_log_asserts(caplog=caplog, block_id=media_group_message.grouped_id)
 
 

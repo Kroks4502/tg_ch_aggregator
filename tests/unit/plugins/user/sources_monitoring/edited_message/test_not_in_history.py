@@ -32,5 +32,5 @@ async def test_not_in_history_message(
     await edited_message.edited_message(client=client, message=message)
 
     assert "MessageUnknownError" not in caplog.text
-    assert "Источник 0 изменил сообщение 0, его нет в истории" in caplog.text
+    assert "Source 0 edited message 0, message is missing from history" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)
