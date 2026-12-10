@@ -62,7 +62,7 @@ async def on_edited_message(event):
 
 async def _handle_edited_message(client, message) -> None:  # noqa: C901
     """Основная логика обработки изменённого сообщения."""
-    log.debug("Источник %s изменил сообщение %s", message.chat_id, message.id)
+    log.debug("Source %s edited message %s", message.chat_id, message.id)
     dump_message(message=message, operation=EDIT)
 
     blocked = None
@@ -131,7 +131,7 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             }
 
             log.info(
-                "Источник %s изменил сообщение %s → обновлено в категории %s",
+                "Source %s message %s updated in category %s",
                 message.chat_id,
                 message.id,
                 source.category_id,

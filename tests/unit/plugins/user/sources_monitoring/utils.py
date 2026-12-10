@@ -6,9 +6,9 @@ from plugins.user.types import Operation
 
 
 def default_log_asserts(caplog, operation: Operation, block_id: int = 0):
-    assert f"Добавлена блокировка all для чата 0 {block_id}" in caplog.text
-    assert f"Источник 0 {operation.value} сообщение 0" in caplog.text
-    assert f"Снята блокировка all для чата 0 {block_id}" in caplog.text
+    assert f"Acquired all lock for chat 0 (value={block_id})" in caplog.text
+    assert f"Source 0 {operation.value} message 0" in caplog.text
+    assert f"Released all lock for chat 0 (value={block_id})" in caplog.text
 
 
 def set_return_value(mock: MagicMock, return_value):

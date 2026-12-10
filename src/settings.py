@@ -92,8 +92,12 @@ def configure_logging():
         level=logging.WARNING,
         handlers=(logging.StreamHandler(),),
     )
-    logging.getLogger("apscheduler").setLevel(logging.INFO)
-
     if DEVELOP_MODE:
         logging.getLogger().setLevel(logging.DEBUG)
-        logging.getLogger("apscheduler").setLevel(logging.DEBUG)
+
+    for name in (
+        "apscheduler",
+        "plugins.user.sources_monitoring.new_message",
+        "scheduler.jobs.processing_unread_messages",
+    ):
+        logging.getLogger(name).setLevel(logging.DEBUG if DEVELOP_MODE else logging.INFO)

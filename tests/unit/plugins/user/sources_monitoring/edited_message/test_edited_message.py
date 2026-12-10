@@ -62,5 +62,5 @@ async def test_edited_message(
     assert category["id"] == mock_history_obj.category_message_id
     mock_session.add.assert_called_once_with(mock_history_obj)
 
-    assert "Источник 0 изменил сообщение 0 → обновлено в категории" in caplog.text
+    assert "Source 0 message 0 updated in category" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)

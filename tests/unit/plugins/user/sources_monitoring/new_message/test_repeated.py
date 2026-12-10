@@ -53,10 +53,7 @@ async def test_repeated_message(
     assert "exception" in history.data["first_message"]
     exception = history.data["first_message"]["exception"]
     assert exception["name"] == "MessageRepeatedError"
-    assert (
-        exception["text"]
-        == "Источник 0 отправил сообщение 0, оно уже опубликовано в категории."
-    )
+    assert exception["text"] == "Source 0 posted message 0, message is already published to the category."
     assert exception["operation"] == Operation.NEW.name
     assert len(history.data) == 1
 
@@ -64,8 +61,5 @@ async def test_repeated_message(
 
     assert len(blocking_messages.get(key=message.chat.id)) == 0
 
-    assert (
-        "Источник 0 отправил сообщение 0, оно уже опубликовано в категории."
-        in caplog.text
-    )
+    assert "Source 0 posted message 0, message is already published to the category." in caplog.text
     default_new_message_log_asserts(caplog=caplog)

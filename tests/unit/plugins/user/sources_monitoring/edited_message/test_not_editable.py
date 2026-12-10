@@ -23,16 +23,11 @@ async def test_not_editable_message(
 ):
     caplog.set_level(logging.DEBUG)
 
-    setup_get_history_obj(
-        mocker, return_value=MagicMock(category_message_rewritten=False)
-    )
+    setup_get_history_obj(mocker, return_value=MagicMock(category_message_rewritten=False))
 
     setup_json_loads(mocker)
 
     await edited_message.edited_message(client=client, message=message)
 
-    assert (
-        "Источник 0 изменил сообщение 0, оно не может быть изменено в категории, потому"
-        " что было переслано и не перепечатывалось" in caplog.text
-    )
+    assert "Source 0 edited message 0, message cannot be edited in the category because it was forwarded" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)

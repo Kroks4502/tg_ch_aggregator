@@ -68,7 +68,7 @@ async def test_new_message(
 
     assert len(blocking_messages.get(key=message.chat.id)) == 0
 
-    assert "Источник 0 отправил сообщение 0 → категория" in caplog.text
+    assert "Source 0 message 0 published to category" in caplog.text
     default_new_message_log_asserts(caplog=caplog)
 
 

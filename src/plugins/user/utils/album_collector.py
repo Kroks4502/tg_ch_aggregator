@@ -81,7 +81,7 @@ class AlbumCollector:
                 return
 
             log.debug(
-                "AlbumCollector: grouped_id=%s chat=%s — сброс %d сообщений",
+                "AlbumCollector: grouped_id=%s chat=%s dispatching %d messages",
                 grouped_id,
                 chat_id,
                 len(messages),
@@ -90,7 +90,7 @@ class AlbumCollector:
                 await callback(messages)
             except Exception:
                 log.exception(
-                    "AlbumCollector: ошибка при обработке grouped_id=%s chat=%s",
+                    "AlbumCollector: could not process grouped_id=%s chat=%s",
                     grouped_id,
                     chat_id,
                 )

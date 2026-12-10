@@ -2,6 +2,6 @@ from enum import Enum
 
 
 class Operation(Enum):
-    NEW = "отправил"
-    EDIT = "изменил"
-    DELETE = "удалил"
+    NEW = "posted"
+    EDIT = "edited"
+    DELETE = "deleted"

@@ -68,6 +68,7 @@ async def on_new_message(event, album_collector):
 
     message = event.message
     client = event.client
+    log.info("Live Telegram update: source=%s message=%s album=%s", message.chat_id, message.id, message.grouped_id)
 
     # Медиа-группы собираются буфером, одиночные — сразу
     if message.grouped_id is not None:
@@ -90,7 +91,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
     is_album = len(source_messages) > 1
 
     log.debug(
-        "Источник %s отправил сообщение %s (album=%s)",
+        "Source %s posted message %s (album=%s)",
         first_msg.chat_id,
         first_msg.id,
         is_album,
@@ -159,7 +160,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             if not is_album:
                 category_messages = [await new_one_message(client, first_msg, source)]
                 log.info(
-                    "Источник %s отправил сообщение %s → категория %s",
+                    "Source %s message %s published to category %s",
                     first_msg.chat_id,
                     first_msg.id,
                     source.category_id,
@@ -167,7 +168,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             else:
                 category_messages = await new_media_group_messages(client, source_messages, source)
                 log.info(
-                    "Источник %s медиа-группа %s → категория %s (%d сообщений)",
+                    "Source %s album %s published to category %s (%d messages)",
                     first_msg.chat_id,
                     first_msg.grouped_id,
                     source.category_id,
@@ -256,7 +257,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
         try:
             await check_message_by_regex_alert_rule(category_id=source.category_id, message=tl_message_to_dict(message))
         except Exception:
-            log.exception("Не удалось проверить регулярные оповещения для сообщения %s", message.id)
+            log.exception("Could not evaluate regex alerts for message %s", message.id)
 
 
 class _PublicationPendingError(Exception):
