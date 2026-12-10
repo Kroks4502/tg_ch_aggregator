@@ -13,7 +13,7 @@ class MessageBaseError(UserBaseError):
     stack_info = False
     exc_info = None
     logging_level = logging.INFO
-    start_tmpl = "Источник {source_id} {operation} сообщение {message_id}"
+    start_tmpl = "Source {source_id} {operation} message {message_id}"
     end_tmpl = ""
     include_message = False
 
@@ -60,7 +60,7 @@ class MessageBaseError(UserBaseError):
 class MessageBlockedByMediaGroupError(MessageBaseError):
     """Сообщение было ранее заблокировано по message.grouped_id."""
 
-    end_tmpl = "но медиа группа {media_group_id} уже заблокирована {blocked}"
+    end_tmpl = "album {media_group_id} is already locked {blocked}"
 
     def __init__(self, operation: Operation, message, blocked: MessagesLocks):
         super().__init__(
@@ -74,7 +74,7 @@ class MessageBlockedByMediaGroupError(MessageBaseError):
 class MessageBlockedByIdError(MessageBaseError):
     """Сообщение было ранее заблокировано по message.id."""
 
-    end_tmpl = "но оно уже заблокировано {blocked}"
+    end_tmpl = "message is already locked {blocked}"
 
     def __init__(self, operation: Operation, message, blocked: MessagesLocks):
         super().__init__(operation=operation, message=message, blocked=blocked)
@@ -84,7 +84,7 @@ class MessageNotFoundOnHistoryError(MessageBaseError):
     """Сообщения нет в истории."""
 
     logging_level = logging.WARNING
-    end_tmpl = "его нет в истории date={date}, edit_date={edit_date}"
+    end_tmpl = "message is missing from history (date={date}, edit_date={edit_date})"
 
     def __init__(self, operation: Operation, message):
         if (
@@ -109,19 +109,19 @@ class MessageNotFoundOnHistoryError(MessageBaseError):
 class MessageNotOnCategoryError(MessageBaseError):
     """Сообщение не публиковалось в категории."""
 
-    end_tmpl = "оно не публиковалось в категории"
+    end_tmpl = "message was never published to the category"
 
 
 class MessageNotRewrittenError(MessageBaseError):
     """Сообщение нельзя отредактировать."""
 
-    end_tmpl = "оно не может быть изменено в категории, потому что было переслано и не перепечатывалось"
+    end_tmpl = "message cannot be edited in the category because it was forwarded"
 
 
 class MessageNotModifiedError(MessageBaseError):
     """Сообщение не удалось перепечатать."""
 
-    end_tmpl = "перепечатать сообщение в категории не удалось {error}"
+    end_tmpl = "could not republish the message to the category ({error})"
 
     def __init__(self, operation: Operation, message, error: Exception):
         super().__init__(operation=operation, message=message, error=error)
@@ -130,26 +130,26 @@ class MessageNotModifiedError(MessageBaseError):
 class MessageRepeatedError(MessageBaseError):
     """Сообщение уже опубликовано в категории."""
 
-    end_tmpl = "оно уже опубликовано в категории"
+    end_tmpl = "message is already published to the category"
 
 
 class MessageFilteredError(MessageBaseError):
     """Сообщение не прошло фильтрацию."""
 
-    end_tmpl = "оно было отфильтровано"
+    end_tmpl = "message was filtered out"
 
 
 class MessageMediaWithoutCaptionError(MessageBaseError):
     """Сообщение не может содержать подпись."""
 
-    end_tmpl = "но оно не может содержать подпись"
+    end_tmpl = "message cannot contain a caption"
 
 
 class MessageIdInvalidError(MessageBaseError):
     """Случай когда почти одновременно приходит сообщение о редактировании и удалении сообщения из источника."""
 
     logging_level = logging.WARNING
-    end_tmpl = "оно привело к ошибке {error}"
+    end_tmpl = "message operation failed ({error})"
 
     def __init__(self, operation: Operation, message, error: Exception):
         super().__init__(operation=operation, message=message, error=error)
@@ -159,14 +159,14 @@ class MessageForwardsRestrictedError(MessageBaseError):
     """Сообщение запрещено пересылать."""
 
     logging_level = logging.WARNING
-    end_tmpl = "но запрещает пересылку сообщений"
+    end_tmpl = "forwarding is restricted"
 
 
 class MessageTooLongError(MessageBaseError):
     """Сообщение содержит слишком длинный текст."""
 
     logging_level = logging.ERROR
-    end_tmpl = "но при перепечатывании оно превышает лимит знаков {error}"
+    end_tmpl = "republished message exceeds the character limit ({error})"
 
     def __init__(self, operation: Operation, message, error: Exception):
         super().__init__(operation=operation, message=message, error=error)
@@ -176,7 +176,7 @@ class MessageBadRequestError(MessageBaseError):
     """Сообщение привело к необработанной ошибке при запросе."""
 
     logging_level = logging.ERROR
-    end_tmpl = "оно привело к необработанной ошибке при запросе {error}"
+    end_tmpl = "Telegram request failed ({error})"
 
     def __init__(self, operation: Operation, message, error: Exception):
         super().__init__(operation=operation, message=message, error=error)
@@ -186,7 +186,7 @@ class MessageUnknownError(MessageBaseError):
     """Сообщение привело к неизвестной ошибке."""
 
     logging_level = logging.ERROR
-    end_tmpl = "оно привело к неизвестной ошибке {error}"
+    end_tmpl = "unexpected error ({error})"
 
     def __init__(self, operation: Operation, message, error: Exception):
         super().__init__(operation=operation, message=message, error=error)
@@ -195,4 +195,4 @@ class MessageUnknownError(MessageBaseError):
 class MessageCleanedFullyError(MessageBaseError):
     """Сообщение при очистке осталось без текста."""
 
-    end_tmpl = "при очистке оно осталось без текста и не будет опубликовано в категории"
+    end_tmpl = "cleanup removed all text and the message will be skipped"

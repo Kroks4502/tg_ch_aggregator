@@ -112,7 +112,7 @@ def get_fwd_origin(message) -> tuple[int, int] | None:
     try:
         fwd_chat_id = _tl_utils.get_peer_id(from_id)
     except Exception:
-        log.debug("get_fwd_origin: не удалось получить peer_id из %s", from_id)
+        log.debug("get_fwd_origin: could not get peer_id from %s", from_id)
         return None
 
     return fwd_chat_id, channel_post
@@ -260,7 +260,7 @@ def _get_album_input_media(message):
     """
     media = message.media
     if media is None:
-        raise ValueError(f"Сообщение {message.id} не содержит медиа")
+        raise ValueError(f"Message {message.id} has no media")
 
     spoiler: bool = getattr(media, "spoiler", False) or False
 

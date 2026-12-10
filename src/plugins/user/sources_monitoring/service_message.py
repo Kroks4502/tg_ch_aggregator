@@ -15,4 +15,4 @@ async def on_service_message(client, message) -> None:
     try:
         await client.send_read_acknowledge(chat_id, max_id=message.id)
     except Exception:
-        log.exception("Не удалось отметить сервисное сообщение %s в чате %s прочитанным", message.id, chat_id)
+        log.exception("Could not mark service message %s in chat %s as read", message.id, chat_id)

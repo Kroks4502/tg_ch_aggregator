@@ -144,7 +144,7 @@ async def add_header(client, source: Source, message) -> None:
                 if fwd_username:
                     fwd_link = f"https://t.me/{fwd_username}/{fwd_msg_id}"
         except Exception:
-            log.debug("Не удалось получить entity для fwd_chat_id=%s", fwd_chat_id, exc_info=True)
+            log.debug("Could not resolve entity for fwd_chat_id=%s", fwd_chat_id, exc_info=True)
         header.add_item(text=FWD_TEXT_TMPL.format(fwd_title), url=fwd_link)
 
     elif name := get_fwd_from_name(message):
@@ -162,7 +162,7 @@ async def add_header(client, source: Source, message) -> None:
             url = f"https://t.me/{username}" if username else None
             header.add_item(text=FWD_USR_TEXT_TMPL.format(full_name), url=url)
         except Exception:
-            log.debug("Не удалось получить entity для fwd from_id=%s", message.fwd_from.from_id, exc_info=True)
+            log.debug("Could not resolve entity for fwd from_id=%s", message.fwd_from.from_id, exc_info=True)
 
     header.include_to_message(message=message, end_text="\n\n")
 

@@ -29,8 +29,5 @@ async def test_not_in_category_message(
 
     await edited_message.edited_message(client=client, message=message)
 
-    assert (
-        "Источник 0 изменил сообщение 0, оно не публиковалось в категории"
-        in caplog.text
-    )
+    assert "Source 0 edited message 0, message was never published to the category" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)
