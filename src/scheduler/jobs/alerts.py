@@ -41,7 +41,7 @@ def add_evaluation_counter_rule_job(alert_rule: AlertRule):
 
     job_name = JOB_NAME_TMPL.format(alert_rule.id)
     add_job(
-        func=job,
+        job,
         trigger="interval",
         minutes=config.job_interval,
         id=job_name,
