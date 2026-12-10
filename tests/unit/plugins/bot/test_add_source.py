@@ -2,11 +2,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from telethon import types
 from telethon.errors import UserAlreadyParticipantError
 from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
 
+from models import Source
 from plugins.bot.constants.text import ERROR_NOT_CHANNEL
 from plugins.bot.handlers.source import add
 from plugins.bot.menu import Menu
@@ -177,3 +180,29 @@ async def test_add_source_by_numeric_channel_id(channel, client, save_source):
     )
     client.get_entity.assert_awaited_once_with(-1000000000123)
     save_source.assert_awaited_once_with(channel, -10001)
+
+
+async def test_duplicate_keeps_category_and_deleted_source_can_be_restored(channel, mocker):
+    engine = create_engine("sqlite://")
+    Source.__table__.create(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        session = mocker.patch.object(add, "AsyncSessionLocal").return_value.__aenter__.return_value
+        session.scalar = AsyncMock(side_effect=db.scalar)
+        session.commit = AsyncMock(side_effect=db.commit)
+
+        source = await add._create_source(channel, -10001)
+        channel.title = "Renamed channel"
+        with pytest.raises(ValueError, match=add.ERROR_EXISTED_SOURCE):
+            await add._create_source(channel, -10002)
+        db.refresh(source)
+        assert source.category_id == -10001
+        assert source.title == "Private channel"
+
+        source.is_deleted = True
+        db.commit()
+        restored = await add._create_source(channel, -10002)
+        db.refresh(restored)
+        assert restored.id == source.id
+        assert restored.category_id == -10002
+        assert restored.title == "Renamed channel"
+        assert restored.is_deleted is False

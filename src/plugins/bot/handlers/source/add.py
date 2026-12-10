@@ -2,6 +2,7 @@ import logging
 import re
 
 from aiogram.types import Message, MessageOriginChannel
+from sqlalchemy.dialects.postgresql import insert
 from telethon import errors as telethon_errors
 from telethon import utils as tl_utils
 from telethon.errors import UserAlreadyParticipantError
@@ -129,18 +130,19 @@ async def _join_to_chat(entity, invite_hash: str | None):
 async def _create_source(entity, category_id: int) -> Source:
     channel_id = tl_utils.get_peer_id(entity)
     title = getattr(entity, "title", str(channel_id))
-    try:
-        async with AsyncSessionLocal() as session:
-            source_obj = await session.get(Source, channel_id)
-            if not source_obj:
-                source_obj = Source(id=channel_id, title=title, category_id=category_id)
-            else:
-                source_obj.category_id = category_id
-                source_obj.title = title
-                source_obj.is_deleted = False
-            session.add(source_obj)
-            await session.commit()
-            await session.refresh(source_obj)
+    statement = (
+        insert(Source)
+        .values(id=channel_id, title=title, category_id=category_id)
+        .on_conflict_do_update(
+            index_elements=[Source.id],
+            set_={"title": title, "category_id": category_id, "is_deleted": False},
+            where=Source.is_deleted.is_(True),
+        )
+        .returning(Source)
+    )
+    async with AsyncSessionLocal() as session:
+        source_obj = await session.scalar(statement)
+        if source_obj is None:
+            raise ValueError(ERROR_EXISTED_SOURCE)
+        await session.commit()
         return source_obj
-    except Exception:
-        raise ValueError(ERROR_EXISTED_SOURCE)
