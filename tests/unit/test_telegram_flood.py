@@ -135,7 +135,7 @@ async def test_load_rejects_incomplete_or_ungrouped_album(group_ids, tmp_path):
     photos = tuple(tmp_path / f"{i}.png" for i in range(3))
     args = Namespace(interval=0, action_delay=0, publish_only=False)
 
-    with pytest.raises(RuntimeError, match="Telegram не вернул единый фотоальбом"):
+    with pytest.raises(RuntimeError, match="Telegram did not return a single photo album"):
         await telegram_flood.run_cycle(client, "test_channel", "[load:test:1]", args, photos, asyncio.Lock())
 
     assert client.send_file.await_count == 2

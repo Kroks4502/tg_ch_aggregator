@@ -29,6 +29,6 @@ async def update_users_info_job(aiogram_bot, userbot_me_id):
                         await session.commit()
                 logger.info("Username for user %s updated", db_user.id)
         except TelegramAPIError as e:
-            logger.error("При обновлении информации о пользователях произошла ошибка: %s", e, exc_info=True)
+            logger.error("Could not update user information: %s", e, exc_info=True)
 
     logger.debug("Job completed")

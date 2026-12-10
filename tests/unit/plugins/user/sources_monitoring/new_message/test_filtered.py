@@ -52,9 +52,7 @@ async def test_filtered_message(
     assert "exception" in history.data["first_message"]
     exception = history.data["first_message"]["exception"]
     assert exception["name"] == "MessageFilteredError"
-    assert (
-        exception["text"] == "Источник 0 отправил сообщение 0, оно было отфильтровано."
-    )
+    assert exception["text"] == "Source 0 posted message 0, message was filtered out."
     assert exception["operation"] == Operation.NEW.name
     assert len(history.data)
 
@@ -62,5 +60,5 @@ async def test_filtered_message(
 
     assert len(blocking_messages.get(key=message.chat.id)) == 0
 
-    assert "Источник 0 отправил сообщение 0, оно было отфильтровано." in caplog.text
+    assert "Source 0 posted message 0, message was filtered out." in caplog.text
     default_new_message_log_asserts(caplog=caplog)

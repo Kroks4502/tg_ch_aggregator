@@ -8,14 +8,30 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: production-deploy
+  group: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/deploy/')) && 'production-deploy' || github.run_id }}
   cancel-in-progress: false
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  check-deploy-ref:
+    name: Check deployment branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main or a release branch
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main) exit 0 ;;
+            refs/heads/deploy/*/*) ;;
+            refs/heads/deploy/?*) exit 0 ;;
+          esac
+          echo "::error::Deployment requires main or a deploy/* release branch."
+          exit 1
+
   tests-before-deploy:
+    needs: check-deploy-ref
     uses: ./.github/workflows/unit-tests.yml
 
   build-and-deploy:
@@ -192,8 +208,8 @@ jobs:
   notify:
     name: Notify
     runs-on: ubuntu-latest
-    needs: [tests-before-deploy, build-and-deploy, telegram-smoke]
-    if: always()
+    needs: [check-deploy-ref, tests-before-deploy, build-and-deploy, telegram-smoke]
+    if: ${{ always() && needs.check-deploy-ref.result == 'success' }}
     steps:
       - name: Get short commit hash
         id: commit

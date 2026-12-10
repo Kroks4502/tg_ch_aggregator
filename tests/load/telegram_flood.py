@@ -88,7 +88,7 @@ async def telegram_call(operation, *args, **kwargs):
         try:
             return await operation(*args, **kwargs)
         except FloodWaitError as error:
-            logger.warning("Telegram просит подождать %s с", error.seconds)
+            logger.warning("Telegram rate limited the request. Retrying in %s seconds", error.seconds)
             await asyncio.sleep(error.seconds)
 
 
@@ -106,11 +106,11 @@ async def run_cycle(
 
     photo_path, *album_paths = photos
     text = await publish(client.send_message, f"{marker} текст")
-    logger.info("%s пост: текст %s", marker, text.id)
+    logger.info("%s posted text message %s", marker, text.id)
     await asyncio.sleep(args.interval)
 
     photo = await publish(client.send_file, photo_path, caption=f"{marker} фото")
-    logger.info("%s пост: фото %s", marker, photo.id)
+    logger.info("%s posted photo %s", marker, photo.id)
     await asyncio.sleep(args.interval)
 
     album = await publish(
@@ -125,12 +125,12 @@ async def run_cycle(
         or None in group_ids
         or any(message is None or not isinstance(message.media, types.MessageMediaPhoto) for message in album)
     ):
-        raise RuntimeError(f"{marker} Telegram не вернул единый фотоальбом из {len(album_paths)} элементов")
+        raise RuntimeError(f"{marker} Telegram did not return a single photo album with {len(album_paths)} items")
     album_ids = [message.id for message in album]
     first_id = min(album_ids)
     if sorted(album_ids) != list(range(first_id, first_id + len(album_paths))):
-        raise RuntimeError(f"{marker} между элементами альбома появились другие сообщения: {album_ids}")
-    logger.info("%s пост: альбом grouped_id=%s сообщения=%s", marker, next(iter(group_ids)), album_ids)
+        raise RuntimeError(f"{marker} other messages appeared between album items: {album_ids}")
+    logger.info("%s posted album grouped_id=%s messages=%s", marker, next(iter(group_ids)), album_ids)
     await asyncio.sleep(args.interval)
 
     poll = types.Poll(
@@ -143,20 +143,20 @@ async def run_cycle(
         ],
     )
     poll_message = await publish(client.send_file, types.InputMediaPoll(poll=poll))
-    logger.info("%s пост: опрос %s", marker, poll_message.id)
+    logger.info("%s posted poll %s", marker, poll_message.id)
 
     if args.publish_only:
         return
 
     await asyncio.sleep(args.action_delay)
-    for kind, message_id in (
-        ("текст", text.id),
-        ("фото", photo.id),
-        ("альбом: первое фото", album_ids[0]),
-        ("альбом: второе фото", album_ids[1]),
+    for kind, caption, message_id in (
+        ("text", "текст", text.id),
+        ("photo", "фото", photo.id),
+        ("first album photo", "альбом: первое фото", album_ids[0]),
+        ("second album photo", "альбом: второе фото", album_ids[1]),
     ):
-        await telegram_call(client.edit_message, target, message_id, f"{marker} {kind} изменён", parse_mode=None)
-        logger.info("%s редактирование: %s %s", marker, kind, message_id)
+        await telegram_call(client.edit_message, target, message_id, f"{marker} {caption} изменён", parse_mode=None)
+        logger.info("%s edited %s %s", marker, kind, message_id)
         await asyncio.sleep(args.interval)
 
     closed_poll = copy(poll_message.media.poll)
@@ -167,18 +167,18 @@ async def run_cycle(
             peer=target, id=poll_message.id, media=types.InputMediaPoll(poll=closed_poll)
         ),
     )
-    logger.info("%s закрытие: опрос %s", marker, poll_message.id)
+    logger.info("%s closed poll %s", marker, poll_message.id)
 
     await asyncio.sleep(args.action_delay)
     if args.album_delete == "partial":
         await telegram_call(client.delete_messages, target, [album_ids[0]])
-        logger.info("%s частичное удаление альбома: %s удалено, %s осталось", marker, *album_ids)
+        logger.info("%s partially deleted album: removed %s, kept %s", marker, *album_ids)
         await asyncio.sleep(args.action_delay)
         album_ids = album_ids[1:]
 
     for ids in ([text.id], [photo.id], album_ids, [poll_message.id]):
         await telegram_call(client.delete_messages, target, ids)
-        logger.info("%s удаление: %s", marker, ids)
+        logger.info("%s deleted messages %s", marker, ids)
         await asyncio.sleep(args.interval)
 
 
@@ -212,7 +212,9 @@ async def run_load(client, args: argparse.Namespace, photos: tuple[Path, Path, P
         target = await client.get_input_entity(channel)
         run_id = uuid.uuid4().hex[:8]
         parallel = min(args.concurrency, args.count)
-        logger.info("Запуск %s: %d циклов, до %d одновременно, канал %s", run_id, args.count, parallel, channel.id)
+        logger.info(
+            "Run %s started: %d cycles, up to %d concurrent, channel %s", run_id, args.count, parallel, channel.id
+        )
         cycles = iter(range(1, args.count + 1))
         publication_lock = asyncio.Lock()
 
@@ -225,7 +227,7 @@ async def run_load(client, args: argparse.Namespace, photos: tuple[Path, Path, P
         async with asyncio.TaskGroup() as workers:
             for _ in range(parallel):
                 workers.create_task(worker())
-        logger.info("Запуск %s завершён: %d циклов", run_id, args.count)
+        logger.info("Run %s completed: %d cycles", run_id, args.count)
 
 
 if __name__ == "__main__":
@@ -233,4 +235,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(run(parse_args()))
     except* (RPCError, RuntimeError, ValueError) as errors:
-        raise SystemExit(f"Нагрузочный сценарий завершился ошибкой: {errors.exceptions[0]}") from None
+        raise SystemExit(f"Load scenario failed: {errors.exceptions[0]}") from None

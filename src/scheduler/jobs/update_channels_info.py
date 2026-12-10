@@ -37,7 +37,7 @@ async def update_channels_info_job(telethon_user_client):
             try:
                 tg_entity = await telethon_user_client.get_entity(db_obj.id)
             except ChannelPrivateError as e:
-                logger.warning("Не удалось получить информацию о канале %s: %s", db_obj.id, e)
+                logger.warning("Could not get information for channel %s: %s", db_obj.id, e)
                 tg_entity = None
             except Exception as e:
                 logger.warning("get_entity(%s): %s", db_obj.id, e)
@@ -72,7 +72,7 @@ async def send_not_found_chat_message_to_admins(db_obj: Source | Category):
         button_text = GO_TO_CATEGORY
         callback_data = CATEGORY_DETAIL_PATH.format(category_id=db_obj.id) + "?new"
 
-    logger.warning(text)
+    logger.warning("Channel %s (%s) is missing from %s dialogs", db_obj.title, db_obj.id, USER_BOT_NAME)
     await get_admin_notifier().notify(
         AdminNotification(
             text=text,
