@@ -32,6 +32,7 @@ from plugins.user.utils.telethon_helpers import (
     msg_entities,
     msg_has_media,
     msg_text,
+    retry_publication_on_flood_wait,
 )
 from plugins.user.utils.text_length import tg_len
 from settings import TELEGRAM_MAX_CAPTION_LENGTH, TELEGRAM_MAX_TEXT_LENGTH
@@ -201,7 +202,7 @@ async def get_reply_to(client, message, category_id: int) -> InputReplyToMessage
             )
 
     try:
-        reply_peer = None if mapped_id else await client.get_input_entity(source_peer)
+        reply_peer = None if mapped_id else await retry_publication_on_flood_wait(client.get_input_entity, source_peer)
     except ValueError:
         return None
 
