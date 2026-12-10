@@ -3,7 +3,34 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.methods import DeleteMessage
 from aiogram.types import Chat, Message, Update, User
+
+
+async def test_pending_input_reports_duplicate_even_when_previous_menu_cannot_be_deleted(mocker):
+    from plugins.bot.handlers.source import add
+    from plugins.bot.router import CallbackQueryRouter, _arm_wait_input
+
+    router = CallbackQueryRouter()
+    state = AsyncMock()
+    await _arm_wait_input(state, add.add_source_waiting_input, "/c/-10001/s/:add/", 42, 1)
+    state.get_data.return_value = state.update_data.await_args.kwargs
+    mocker.patch.object(add, "_get_channel_entity", side_effect=ValueError(add.ERROR_EXISTED_SOURCE))
+    render = mocker.patch("plugins.bot.router._send_final_text")
+    notify = mocker.patch("plugins.bot.router._send_to_admins")
+    message = mocker.Mock(from_user=User(id=42, is_bot=False, first_name="User"), reply=AsyncMock())
+    message.bot.delete_message = AsyncMock(
+        side_effect=TelegramForbiddenError(DeleteMessage(chat_id=42, message_id=1), "MESSAGE_DELETE_FORBIDDEN")
+    )
+
+    await router._handle_wait_input(message, state)
+
+    assert render.await_count == 1
+    assert render.await_args.kwargs["text"] == add.ERROR_EXISTED_SOURCE
+    state.clear.assert_awaited_once()
+    notify.assert_not_awaited()
+    message.bot.delete_message.assert_awaited_once_with(chat_id=42, message_id=1)
 
 
 @pytest.mark.asyncio
