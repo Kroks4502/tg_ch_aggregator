@@ -4,7 +4,7 @@ import re
 from typing import Awaitable, Callable
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
@@ -369,9 +369,8 @@ class CallbackQueryRouter:
                     chat_id=prev_menu_chat_id,
                     message_id=prev_menu_message_id,
                 )
-            except TelegramBadRequest:
-                # сообщение могло быть удалено пользователем или истечь —
-                # не критично, продолжаем.
+            except (TelegramBadRequest, TelegramForbiddenError):
+                # Недоступное предыдущее меню не влияет на результат ввода.
                 pass
 
 
