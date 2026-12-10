@@ -32,7 +32,7 @@ services:
   create_sessions:
     profiles: [setup]
     image: ${BACKEND_IMAGE}
-    command: python create_tg_sessions.py
+    command: ["sh", "-c", "stty -echo && exec timeout 600s python create_tg_sessions.py"]
     environment:
       PYTHONPATH: /app/src
       PYTHONUNBUFFERED: 1

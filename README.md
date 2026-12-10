@@ -229,12 +229,11 @@ sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin dock
    Run or rerun the workflow “[Deploy Telegram Channel Aggregator](.github/workflows/deploy.yml)”.
 
    If the Telethon session is missing or fails validation, the **Deploy to server** step waits up to
-   10 minutes and prints the command to run on the deploy server. SSH into the server and substitute
-   the setup container name shown in the workflow log. Prefix the command with `sudo` if needed.
+   10 minutes. When the workflow log asks for authorization, SSH into the deploy server and attach
+   to the setup container. Prefix the command with `sudo` if needed.
 
    ```shell
-   docker exec -it tg-ch-aggregator-session-RUN_ID-RUN_ATTEMPT \
-     sh -c 'python create_tg_sessions.py && touch /tmp/session-ready'
+   docker attach tg_ch_aggregator-create_sessions-1
    ```
 
    Enter the userbot account's phone number, Telegram code, and two-step verification password if
