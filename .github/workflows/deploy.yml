@@ -7,6 +7,10 @@ on:
       - deploy/*
   workflow_dispatch:
 
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
@@ -82,6 +86,7 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_HOST_SSH_USER }}
           key: ${{ secrets.DEPLOY_HOST_SSH_KEY }}
+          command_timeout: 20m
           envs: |
             POSTGRES_DB,POSTGRES_USER,POSTGRES_PASSWORD,POSTGRES_HOST,POSTGRES_PORT,
             TELEGRAM_API_ID,TELEGRAM_API_HASH,TELEGRAM_BOT_TOKEN,FSM_STORAGE,FSM_TTL_SECONDS,REDIS_URL
@@ -95,10 +100,37 @@ jobs:
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             docker pull "$BACKEND_IMAGE"
 
-            # Check the persistent session before replacing the running backend.
-            docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T create_sessions python create_tg_sessions.py --check
-            docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T backend --check-migrations
-            docker compose -f docker/docker-compose.prod.yml run --rm --no-deps -T --entrypoint python backend -m plugins.bot.fsm_storage
+            compose() {
+              docker compose -f docker/docker-compose.prod.yml "$@"
+            }
+
+            compose run --rm --no-deps -T backend --check-migrations
+            compose run --rm --no-deps -T --entrypoint python backend -m plugins.bot.fsm_storage
+
+            check_session() {
+              compose run --rm --no-deps -T create_sessions timeout 30s python create_tg_sessions.py --check
+            }
+
+            if ! check_session; then
+              setup_container="tg-ch-aggregator-session-${{ github.run_id }}-${{ github.run_attempt }}"
+              compose run -d --rm --no-deps --name "$setup_container" create_sessions sleep 660
+              trap 'docker stop --time 0 "$setup_container" >/dev/null 2>&1 || true' EXIT
+
+              echo "Telegram authorization required on the VPS within 10 minutes:"
+              echo "docker exec -it $setup_container sh -c 'python create_tg_sessions.py && touch /tmp/session-ready'"
+              deadline=$(($(date +%s) + 600))
+              until docker exec "$setup_container" test -f /tmp/session-ready; do
+                if [ "$(date +%s)" -ge "$deadline" ]; then
+                  echo "Timed out waiting for Telegram authorization. The backend was not replaced."
+                  exit 1
+                fi
+                sleep 5
+              done
+
+              check_session
+              docker stop --time 0 "$setup_container" >/dev/null
+              trap - EXIT
+            fi
             docker compose -f docker/docker-compose.prod.yml up -d backend
 
             # Wait for containers to be healthy (max 2 minutes)
