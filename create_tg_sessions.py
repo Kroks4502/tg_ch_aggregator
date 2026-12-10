@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import logging
 import sqlite3
+from getpass import getpass
 
 from telethon import TelegramClient
 from telethon.crypto import AuthKey
@@ -16,9 +17,17 @@ log = logging.getLogger(__name__)
 
 async def create_telethon_session() -> None:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-    async with TelegramClient(str(TELETHON_SESSION_PATH), API_ID, API_HASH) as client:
+    client = TelegramClient(str(TELETHON_SESSION_PATH), API_ID, API_HASH)
+    try:
+        await client.start(
+            phone=lambda: input("Enter the userbot phone number (with country code):\n"),
+            code_callback=lambda: input("Enter the Telegram confirmation code:\n"),
+            password=lambda: getpass("Enter the Telegram two-step verification password:\n"),
+        )
         me = await client.get_me()
         log.info("Userbot authorized (id=%s). Session saved to %s", me.id, TELETHON_SESSION_PATH)
+    finally:
+        await client.disconnect()
 
 
 async def check_telethon_session() -> None:
