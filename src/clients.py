@@ -1,16 +1,56 @@
+import logging
+from time import monotonic
+
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramAPIError
+from aiogram.methods import GetUpdates
 from telethon import TelegramClient
 
 from settings import API_HASH, API_ID, BOT_TOKEN, IS_ONLY_BOT, SESSIONS_DIR, TELETHON_SESSION_PATH
 
 _user_client: TelegramClient | None = None
 userbot_me_id: int | None = None
+logger = logging.getLogger(__name__)
 
 
 def create_bot() -> Bot:
-    return Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot.session.middleware(_log_polling_outages())
+    return bot
+
+
+def _log_polling_outages():
+    started_at = None
+    failures = 0
+
+    async def middleware(make_request, bot, method):
+        nonlocal started_at, failures
+        if not isinstance(method, GetUpdates):
+            return await make_request(bot, method)
+
+        try:
+            result = await make_request(bot, method)
+        except TelegramAPIError as error:
+            if started_at is None:
+                started_at = monotonic()
+                logger.warning("Telegram polling interrupted (bot_id=%s, error=%s)", bot.id, type(error).__name__)
+            failures += 1
+            raise
+
+        if started_at is not None:
+            logger.info(
+                "Telegram polling recovered after %.1fs (bot_id=%s, failures=%s)",
+                monotonic() - started_at,
+                bot.id,
+                failures,
+            )
+            started_at = None
+            failures = 0
+        return result
+
+    return middleware
 
 
 def create_user_client() -> TelegramClient:
