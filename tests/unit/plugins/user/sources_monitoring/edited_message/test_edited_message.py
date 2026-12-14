@@ -64,3 +64,67 @@ async def test_edited_message(
 
     assert "Source 0 message 0 updated in category" in caplog.text
     default_edited_message_log_asserts(caplog=caplog)
+
+
+@pytest.mark.parametrize("change", ["none", "caption", "entities", "media", "legacy", "rejected"])
+async def test_edit_compares_against_published_media(mocker, client, media_message, change):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from telethon.errors import BadRequestError
+
+    message = media_message
+    message.message = "caption"
+    old_media = {"document": {"id": 123}, "spoiler": False}
+    new_media = {"document": {"id": 456}} if change in {"media", "rejected"} else old_media
+    edited = {
+        "media": new_media,
+        "entities": [{"_": "MessageEntityBold", "offset": 0, "length": 7}] if change == "entities" else [],
+    }
+    published = {
+        "media": old_media,
+        "text": "old caption" if change in {"caption", "legacy"} else message.message,
+        "entities": [],
+    }
+    snapshot = {**published, "media": None} if change == "legacy" else published
+    history = SimpleNamespace(
+        data={"last_message_without_error": {"category": snapshot}},
+        category_message_id=10,
+        category_message_rewritten=True,
+        category_id=20,
+        category_media_group_id=None,
+    )
+    setup_get_history_obj(mocker, history)
+    setup_source(mocker)
+    setup_filtered(mocker, return_value=None)
+    mocker.patch.object(edited_message, "cleanup_message")
+    mocker.patch.object(edited_message, "add_header")
+    mocker.patch.object(edited_message, "cut_long_message")
+    client.get_messages = AsyncMock(return_value=object())
+    mocker.patch.object(
+        edited_message, "tl_message_to_dict", side_effect=lambda msg: edited if msg is message else published
+    )
+    input_media = mocker.patch.object(edited_message, "get_input_media_for_album")
+    edit = mocker.patch.object(edited_message, "edit_message_with_entities")
+    if change == "rejected":
+        edit.side_effect = BadRequestError(None, "MEDIA_NEW_INVALID")
+
+    await edited_message.edited_message(client, message)
+
+    if change == "none":
+        edit.assert_not_awaited()
+    else:
+        edit.assert_awaited_once()
+        assert edit.await_args.kwargs["media"] is (
+            input_media.return_value if change in {"media", "rejected"} else None
+        )
+    if change == "legacy":
+        client.get_messages.assert_awaited_once_with(20, ids=10)
+    if change == "rejected":
+        assert history.data["last_message_with_error"]["exception"]
+        assert history.data["last_message_without_error"]["category"] == published
+    else:
+        assert history.data["last_message_without_error"]["category"]["media"] == new_media
+        edit.reset_mock()
+        await edited_message.edited_message(client, message)
+        edit.assert_not_awaited()
