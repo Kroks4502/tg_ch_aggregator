@@ -1,10 +1,11 @@
 import logging
+from asyncio import sleep
 from time import monotonic
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.methods import GetUpdates
 from telethon import TelegramClient
 
@@ -24,17 +25,26 @@ def create_bot() -> Bot:
 def _log_polling_outages():
     started_at = None
     failures = 0
+    retry_at = 0.0
 
     async def middleware(make_request, bot, method):
-        nonlocal started_at, failures
+        nonlocal started_at, failures, retry_at
         if not isinstance(method, GetUpdates):
             return await make_request(bot, method)
+
+        # Учитываем время, которое aiogram уже выждал перед повторной попыткой.
+        delay = retry_at - monotonic()
+        if delay > 0:
+            await sleep(delay)
 
         try:
             result = await make_request(bot, method)
         except TelegramAPIError as error:
+            now = monotonic()
+            if isinstance(error, TelegramRetryAfter):
+                retry_at = now + error.retry_after
             if started_at is None:
-                started_at = monotonic()
+                started_at = now
                 logger.warning("Telegram polling interrupted (bot_id=%s, error=%s)", bot.id, type(error).__name__)
             failures += 1
             raise
