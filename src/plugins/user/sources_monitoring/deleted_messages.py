@@ -6,6 +6,7 @@ from sqlalchemy import select
 from telethon import errors as telethon_errors
 from telethon.events import MessageDeleted
 
+from common.db_json_fields import PENDING_PUBLICATION
 from db import AsyncSessionLocal
 from models import MessageHistory
 from plugins.user.exceptions import (
@@ -101,11 +102,14 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
             exc = MessageUnknownError(operation=DELETE, message=minimal_msg, error=error)
         finally:
             if history_obj:
+                data = history_obj.data.copy()
+                data.pop(PENDING_PUBLICATION, None)
                 if exc:
                     history_data["exception"] = exc.to_dict()
-                    history_obj.data = {**history_obj.data, "last_message_with_error": history_data}
+                    data["last_message_with_error"] = history_data
                 else:
-                    history_obj.data = {**history_obj.data, "last_message_without_error": history_data}
+                    data["last_message_without_error"] = history_data
 
+                history_obj.data = data
                 session.add(history_obj)
                 await session.commit()

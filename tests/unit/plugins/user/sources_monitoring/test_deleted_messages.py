@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from telethon.errors import MessageIdInvalidError
 
+from common.db_json_fields import PENDING_PUBLICATION
 from models import MessageHistory
 from plugins.user.sources_monitoring import deleted_messages as deletion
 
@@ -27,7 +28,11 @@ async def test_delete_ignores_events_outside_active_sources(mocker, chat_id):
     ],
 )
 async def test_delete_updates_history_according_to_outcome(mocker, category_message_id, telegram_error, error_name):
-    history = MessageHistory(category_id=-10010, category_message_id=category_message_id, data={"original": {}})
+    history = MessageHistory(
+        category_id=-10010,
+        category_message_id=category_message_id,
+        data={"original": {}, PENDING_PUBLICATION: True},
+    )
     db = mocker.patch.object(deletion, "AsyncSessionLocal").return_value.__aenter__.return_value
     db.scalar = AsyncMock(return_value=history)
     db.add = Mock()
@@ -37,6 +42,7 @@ async def test_delete_updates_history_according_to_outcome(mocker, category_mess
     await deletion.on_deleted_messages(SimpleNamespace(chat_id=-10001, deleted_ids=[5], client=client))
 
     assert history.deleted_at is not None
+    assert PENDING_PUBLICATION not in history.data
     assert history.data["original"] == {}
     if category_message_id:
         client.delete_messages.assert_awaited_once_with(entity=-10010, message_ids=55)
