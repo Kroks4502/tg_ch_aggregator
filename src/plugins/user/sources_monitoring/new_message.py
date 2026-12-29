@@ -51,6 +51,7 @@ NEW = Operation.NEW
 
 log = logging.getLogger(__name__)
 _category_publication_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_albums_being_published: set[tuple[int, int]] = set()
 
 
 # Alias для обратной совместимости с тестами и processing_unread_messages_job
@@ -89,8 +90,17 @@ async def handle_new_messages(client, source_messages: list) -> None:
         await _publish_new_messages(client, source_messages)
         return
 
-    async with album_publication_lock(first_message):
-        await _publish_new_messages(client, source_messages)
+    album_key = (first_message.chat_id, first_message.grouped_id)
+    if album_key in _albums_being_published:
+        return
+
+    # Edits also use the lock, so a held lock alone does not identify a duplicate publication.
+    _albums_being_published.add(album_key)
+    try:
+        async with album_publication_lock(first_message):
+            await _publish_new_messages(client, source_messages)
+    finally:
+        _albums_being_published.remove(album_key)
 
 
 async def _publish_new_messages(client, source_messages: list) -> None:  # noqa: C901
