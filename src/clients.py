@@ -1,10 +1,11 @@
+import asyncio
 import logging
 from time import monotonic
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.methods import GetUpdates
 from telethon import TelegramClient
 
@@ -37,6 +38,8 @@ def _log_polling_outages():
                 started_at = monotonic()
                 logger.warning("Telegram polling interrupted (bot_id=%s, error=%s)", bot.id, type(error).__name__)
             failures += 1
+            if isinstance(error, TelegramRetryAfter):
+                await asyncio.sleep(error.retry_after)
             raise
 
         if started_at is not None:
@@ -61,6 +64,7 @@ def create_user_client() -> TelegramClient:
         None if IS_ONLY_BOT else str(TELETHON_SESSION_PATH),
         api_id=API_ID,
         api_hash=API_HASH,
+        raise_last_call_error=True,
     )
     return _user_client
 

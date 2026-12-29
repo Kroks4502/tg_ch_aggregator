@@ -1,6 +1,10 @@
+import asyncio
 import logging
+from random import uniform
 
 from sqlalchemy import select
+from telethon.errors import ServerError, TimedOutError
+from telethon.tl.functions.messages import GetDialogsRequest
 from telethon.types import MessageService
 
 from db import AsyncSessionLocal
@@ -14,7 +18,15 @@ logger = logging.getLogger(__name__)
 async def processing_unread_messages_job(telethon_user_client):
     """Обработка непрочитанных сообщений UserBot."""
     logger.debug("Starting job...")
-    groups = await _get_unread_message_groups(telethon_user_client)
+    try:
+        groups = await _get_unread_message_groups(telethon_user_client)
+    except (ServerError, TimedOutError) as error:
+        if not isinstance(error.request, GetDialogsRequest):
+            raise
+        delay = uniform(30, 60)
+        logger.warning("Telegram dialog listing failed. Retrying unread scan in %.1fs: %s", delay, error)
+        await asyncio.sleep(delay)
+        groups = await _get_unread_message_groups(telethon_user_client)
     logger.info("Found %d message groups (singles + albums)", len(groups))
     for messages in groups:
         first = messages[0]

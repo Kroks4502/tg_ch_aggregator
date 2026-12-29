@@ -3,7 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
-from telethon.types import MessageActionPinMessage, MessageService, PeerChannel
+from telethon.errors import RpcCallFailError
+from telethon.tl.functions.messages import GetDialogsRequest
+from telethon.tl.functions.updates import GetStateRequest
+from telethon.types import InputPeerEmpty, MessageActionPinMessage, MessageService, PeerChannel
 
 from scheduler.jobs import processing_unread_messages as unread
 
@@ -63,3 +66,45 @@ async def test_unread_scan_completes_albums_and_processes_chats_in_order(mocker)
         call.published(client, second_album),
         call.published(client, [single]),
     ]
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "exhausted", "other_request"])
+async def test_unread_scan_retries_only_temporary_dialog_failure(mocker, outcome):
+    db = mocker.patch.object(unread, "AsyncSessionLocal").return_value.__aenter__.return_value
+    db.scalars = AsyncMock(return_value=Mock(all=Mock(return_value=[1])))
+    client = Mock()
+    dialog = SimpleNamespace(id=1, unread_count=1)
+    message = SimpleNamespace(id=10, chat_id=dialog.id, date=datetime.now(UTC), grouped_id=None)
+    sleep = mocker.patch.object(unread.asyncio, "sleep")
+    publish = mocker.patch.object(unread, "handle_new_messages")
+
+    async def failed_page(request):
+        yield dialog
+        raise RpcCallFailError(request)
+
+    request = (
+        GetStateRequest()
+        if outcome == "other_request"
+        else GetDialogsRequest(offset_date=None, offset_id=0, offset_peer=InputPeerEmpty(), limit=100, hash=0)
+    )
+    client.iter_dialogs.side_effect = [
+        failed_page(request),
+        stream(dialog) if outcome == "recovered" else failed_page(request),
+    ]
+    client.iter_messages.side_effect = [stream(message), stream(message)]
+
+    if outcome == "recovered":
+        await unread.processing_unread_messages_job(client)
+        publish.assert_awaited_once_with(client, [message])
+    else:
+        with pytest.raises(RpcCallFailError):
+            await unread.processing_unread_messages_job(client)
+        publish.assert_not_awaited()
+
+    if outcome == "other_request":
+        client.iter_dialogs.assert_called_once()
+        sleep.assert_not_awaited()
+    else:
+        assert client.iter_dialogs.call_count == 2
+        sleep.assert_awaited_once()
+        assert 30 <= sleep.await_args.args[0] <= 60

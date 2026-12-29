@@ -118,7 +118,9 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
 
     updated_at = now + timedelta(seconds=1)
     update = types.Message(id=10, peer_id=SOURCE_PEER, date=now, edit_date=updated_at, message="Updated")
-    await edited_message.on_edited_message(SimpleNamespace(chat_id=SOURCE_ID, message=update, client=client))
+    await edited_message.on_edited_message(
+        SimpleNamespace(chat_id=SOURCE_ID, message=update, client=client), AlbumCollector()
+    )
     request = client.await_args.args[0]
     assert isinstance(request, EditMessageRequest)
     assert (request.peer, request.id) == (category_input, 20)
