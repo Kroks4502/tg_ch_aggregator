@@ -139,8 +139,9 @@ upgrade. The production Compose configuration uses the external PostgreSQL insta
 
 ### Telegram forwarding queue
 
-Live Telegram events and the unread scan write to PostgreSQL. The forwarding worker
-publishes, edits and deletes messages from the outbox. The unread scan reads each
+Live Telegram events and the unread scan write to a single PostgreSQL table,
+`telegram_outbox`. It stores each event and its delivery state. The forwarding worker
+claims all pending parts of an album together and publishes, edits and deletes messages. The unread scan reads each
 dialog oldest first and writes batches of up to 100 messages, keeping each album
 together. It queues a read acknowledgement after saving that dialog's unread range.
 The worker acknowledges the range once its queued publications have finished.
@@ -148,7 +149,7 @@ The worker acknowledges the range once its queued publications have finished.
 The worker resumes commands interrupted before sending. If it stops after starting
 a Telegram mutation, the command moves to `reconcile` for manual verification.
 Check the source and destination before deciding how to resolve the command.
-Finished inbox and outbox entries are kept for seven days. Edits waiting for a missing
+Finished queue entries are kept for seven days. Edits waiting for a missing
 source message expire after one day. Cleanup leaves active and reconciliation entries
 in place.
 

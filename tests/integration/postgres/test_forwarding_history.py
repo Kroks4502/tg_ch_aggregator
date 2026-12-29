@@ -161,7 +161,7 @@ async def test_filtered_and_unmonitored_posts_are_not_published(sessions, route)
 async def test_durable_delivery_deduplicates_and_processes_a_full_message_lifecycle(sessions, route, mocker):
     from telethon import TelegramClient
 
-    from models import TelegramInbox, TelegramOutbox
+    from models import TelegramOutbox
     from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
@@ -225,26 +225,55 @@ async def test_durable_delivery_deduplicates_and_processes_a_full_message_lifecy
     async with sessions() as session:
         remaining = (await session.scalars(select(TelegramOutbox))).one()
         assert remaining.status == "reconcile"
-        assert (await session.scalars(select(TelegramInbox))).one().outbox_id == remaining.id
+        assert (remaining.kind, remaining.message_id) == ("ack", 10)
 
 
-async def test_live_and_unread_album_parts_share_one_outbox_command(sessions, route):
-    from models import TelegramInbox, TelegramOutbox
+async def test_live_and_unread_album_parts_share_one_delivery_batch(sessions, route):
+    from models import TelegramOutbox
     from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
     second = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="Second", grouped_id=123)
+    third = types.Message(id=12, peer_id=SOURCE_PEER, date=now, message="Third", grouped_id=123)
     await queue.enqueue(SOURCE_ID, "new", [first])
     await queue.enqueue_unread_batch(SOURCE_ID, [first, second])
 
     async with sessions() as session:
-        command = (await session.scalars(select(TelegramOutbox))).one()
-        events = (await session.scalars(select(TelegramInbox).order_by(TelegramInbox.message_id))).all()
-        assert [(event.message_id, event.outbox_id) for event in events] == [(10, command.id), (11, command.id)]
-        command.available_at = now
+        events = (await session.scalars(select(TelegramOutbox).order_by(TelegramOutbox.message_id))).all()
+        assert [(event.message_id, event.group_id) for event in events] == [(10, 123), (11, 123)]
+        for event in events:
+            event.available_at = now
         await session.commit()
 
     claimed, events = await worker._claim_command()
-    assert (claimed.id, claimed.group_id) == (command.id, 123)
     assert [event.message_id for event in events] == [10, 11]
+    assert claimed.event_ids == tuple(event.id for event in events)
+    assert all(event.status == "running" for event in events)
+
+    await worker._set_command(claimed, "pending", delay=timedelta(minutes=1))
+    await queue.enqueue(SOURCE_ID, "new", [third])
+    assert await worker._claim_command() == (None, [])
+
+    async with sessions() as session:
+        events = (await session.scalars(select(TelegramOutbox))).all()
+        assert len({event.available_at for event in events}) == 1
+        for event in events:
+            event.available_at = now
+        await session.commit()
+
+    claimed_again, events = await worker._claim_command()
+    assert [event.message_id for event in events] == [10, 11, 12]
+    assert claimed_again.attempts == 2
+    assert claimed_again.id == claimed.id
+
+    await worker._recover_interrupted_commands()
+    reclaimed, events = await worker._claim_command()
+    assert reclaimed.event_ids == claimed_again.event_ids
+    await worker._set_command(reclaimed, "sending")
+    await worker._recover_interrupted_commands()
+    assert await worker._claim_command() == (None, [])
+
+    async with sessions() as session:
+        events = (await session.scalars(select(TelegramOutbox))).all()
+        assert {event.status for event in events} == {"reconcile"}

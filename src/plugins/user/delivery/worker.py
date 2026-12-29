@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, text, update
@@ -17,8 +18,8 @@ from telethon.tl.functions.messages import (
 
 from common.db_json_fields import DELIVERY_COMMAND_ID, PENDING_PUBLICATION
 from db import AsyncSessionLocal, get_engine
-from models import MessageHistory, Source, TelegramInbox, TelegramOutbox
-from plugins.user.delivery.queue import ORPHAN_EDIT_RETENTION
+from models import MessageHistory, Source, TelegramOutbox
+from plugins.user.delivery.queue import ORPHAN_EDIT_RETENTION, lock_source, pending_album
 from plugins.user.sources_monitoring.deleted_messages import _handle_deleted_message
 from plugins.user.sources_monitoring.edited_message import edited_message
 from plugins.user.sources_monitoring.new_message import handle_new_messages
@@ -38,6 +39,16 @@ class DeliveryDeferred(PublicationWaitInterrupted):
         self.seconds = max(1, seconds)
 
 
+@dataclass(frozen=True)
+class DeliveryBatch:
+    id: int
+    source_id: int
+    kind: str
+    created_at: datetime
+    attempts: int
+    event_ids: tuple[int, ...]
+
+
 async def _set_command(command, status, *, error=None, delay=None):
     now = datetime.now(UTC)
     values = {"status": status, "last_error": error}
@@ -49,13 +60,13 @@ async def _set_command(command, status, *, error=None, delay=None):
         result = await session.execute(
             update(TelegramOutbox)
             .where(
-                TelegramOutbox.id == command.id,
+                TelegramOutbox.id.in_(command.event_ids),
                 TelegramOutbox.attempts == command.attempts,
                 TelegramOutbox.status.in_(("running", "sending")),
             )
             .values(**values)
         )
-        if not result.rowcount:
+        if result.rowcount != len(command.event_ids):
             raise RuntimeError(f"Telegram command {command.id} is no longer owned by this sender")
 
 
@@ -125,25 +136,49 @@ async def _claim_command():
         .exists()
     )
     async with AsyncSessionLocal() as session, session.begin():
-        command = await session.scalar(
-            select(TelegramOutbox)
-            .where(
-                TelegramOutbox.status == "pending",
-                TelegramOutbox.available_at <= datetime.now(UTC),
-                (TelegramOutbox.kind != "new") | ~earlier_publication,
+        candidate = (
+            await session.execute(
+                select(TelegramOutbox.id, TelegramOutbox.source_id, TelegramOutbox.group_id)
+                .where(
+                    TelegramOutbox.status == "pending",
+                    TelegramOutbox.available_at <= datetime.now(UTC),
+                    (TelegramOutbox.kind != "new") | ~earlier_publication,
+                )
+                .order_by(TelegramOutbox.available_at, TelegramOutbox.id)
+                .limit(1)
             )
-            .order_by(TelegramOutbox.available_at, TelegramOutbox.id)
-            .with_for_update(skip_locked=True)
-            .limit(1)
-        )
-        if command is None:
+        ).one_or_none()
+        if candidate is None:
             return None, []
-        command.status = "running"
-        command.attempts += 1
-        rows = await session.scalars(
-            select(TelegramInbox).where(TelegramInbox.outbox_id == command.id).order_by(TelegramInbox.message_id)
+
+        if candidate.group_id is not None:
+            # Use the same lock order as ingestion. Recheck timing after waiting for a producer.
+            await lock_source(session, candidate.source_id)
+            conditions = pending_album(candidate.source_id, candidate.group_id)
+        else:
+            conditions = (TelegramOutbox.id == candidate.id, TelegramOutbox.status == "pending")
+        events = (
+            await session.scalars(
+                select(TelegramOutbox).where(*conditions).order_by(TelegramOutbox.message_id).with_for_update()
+            )
+        ).all()
+        now = datetime.now(UTC)
+        if not events or any(event.available_at > now for event in events):
+            return None, []
+
+        attempts = max(event.attempts for event in events) + 1
+        for event in events:
+            event.status = "running"
+            event.attempts = attempts
+        command = DeliveryBatch(
+            id=min(event.id for event in events),
+            source_id=candidate.source_id,
+            kind=events[0].kind,
+            created_at=min(event.created_at for event in events),
+            attempts=attempts,
+            event_ids=tuple(event.id for event in events),
         )
-        return command, rows.all()
+        return command, events
 
 
 async def _history(source_id, message_ids):
@@ -175,12 +210,11 @@ async def _dispatch(client, command, events):
         cutoff = events[0].message_id
         async with AsyncSessionLocal() as session:
             blocker = await session.scalar(
-                select(TelegramInbox.message_id)
-                .join(TelegramOutbox)
+                select(TelegramOutbox.message_id)
                 .where(
-                    TelegramInbox.source_id == command.source_id,
-                    TelegramInbox.message_id <= cutoff,
-                    TelegramInbox.kind.in_(("new", "service")),
+                    TelegramOutbox.source_id == command.source_id,
+                    TelegramOutbox.message_id <= cutoff,
+                    TelegramOutbox.kind.in_(("new", "service")),
                     TelegramOutbox.status != "done",
                 )
                 .limit(1)

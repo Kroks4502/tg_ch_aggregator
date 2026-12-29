@@ -1,14 +1,14 @@
-"""PostgreSQL storage for Telegram source events and delivery commands."""
+"""PostgreSQL queue for Telegram events and their delivery state."""
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from telethon.types import MessageService
 
 from db import AsyncSessionLocal
-from models import TelegramInbox, TelegramOutbox
+from models import TelegramOutbox
 
 ALBUM_WINDOW = timedelta(seconds=1)
 DELIVERY_RETENTION = timedelta(days=7)
@@ -37,49 +37,49 @@ def _message_event(kind, message):
     return kind, message.id, revision, payload, group_id
 
 
+async def lock_source(session, source_id: int):
+    await session.execute(text("SELECT pg_advisory_xact_lock(:source_id)"), {"source_id": source_id})
+
+
+def pending_album(source_id, group_id):
+    return (
+        TelegramOutbox.source_id == source_id,
+        TelegramOutbox.group_id == group_id,
+        TelegramOutbox.kind == "new",
+        TelegramOutbox.status == "pending",
+    )
+
+
 async def _enqueue_events(source_id, events) -> None:
     now = datetime.now(UTC)
-    async with AsyncSessionLocal() as session, session.begin():
-        # Serialize ingest for a source across both producers and application instances.
-        await session.execute(text("SELECT pg_advisory_xact_lock(:source_id)"), {"source_id": source_id})
-        for kind, message_id, revision, payload, group_id in events:
-            await _enqueue_event(session, source_id, kind, message_id, revision, payload, group_id, now)
-
-
-async def _enqueue_event(session, source_id, kind, message_id, revision, payload, group_id, now):
-    key = (source_id, message_id, kind, revision)
-    if await session.get(TelegramInbox, key) is not None:
+    values = [
+        {
+            "source_id": source_id,
+            "kind": kind,
+            "message_id": message_id,
+            "revision": revision,
+            "payload": payload,
+            "group_id": group_id,
+            "available_at": now + ALBUM_WINDOW if group_id is not None else now,
+        }
+        for kind, message_id, revision, payload, group_id in events
+    ]
+    if not values:
         return
 
-    command = None
-    if group_id is not None:
-        command = await session.scalar(
-            select(TelegramOutbox)
-            .where(
-                TelegramOutbox.source_id == source_id,
-                TelegramOutbox.group_id == group_id,
-                TelegramOutbox.kind == kind,
-                TelegramOutbox.status == "pending",
-            )
-            .with_for_update()
+    async with AsyncSessionLocal() as session, session.begin():
+        await lock_source(session, source_id)
+        inserted_groups = await session.scalars(
+            insert(TelegramOutbox)
+            .values(values)
+            .on_conflict_do_nothing(constraint="telegram_outbox_event_key")
+            .returning(TelegramOutbox.group_id)
         )
-    if command is None:
-        command = TelegramOutbox(source_id=source_id, kind=kind, group_id=group_id, available_at=now)
-        session.add(command)
-        await session.flush()
-    if group_id is not None:
-        command.available_at = max(command.available_at, now + ALBUM_WINDOW)
-
-    await session.execute(
-        insert(TelegramInbox).values(
-            source_id=source_id,
-            message_id=message_id,
-            kind=kind,
-            revision=revision,
-            payload=payload,
-            outbox_id=command.id,
-        )
-    )
+        for group_id in set(inserted_groups) - {None}:
+            conditions = pending_album(source_id, group_id)
+            # A newly discovered member must inherit the group's existing retry delay.
+            ready_at = select(func.max(TelegramOutbox.available_at)).where(*conditions).scalar_subquery()
+            await session.execute(update(TelegramOutbox).where(*conditions).values(available_at=ready_at))
 
 
 async def cleanup_delivery_queue():

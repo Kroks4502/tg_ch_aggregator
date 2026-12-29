@@ -129,6 +129,9 @@ class TelegramOutbox(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     source_id: Mapped[int] = mapped_column(BigInteger)
     group_id: Mapped[int | None] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[str] = mapped_column(String(80))
+    payload: Mapped[bytes | None] = mapped_column(LargeBinary)
     kind: Mapped[str] = mapped_column(String(12))
     status: Mapped[str] = mapped_column(String(16), server_default="pending")
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -136,14 +139,3 @@ class TelegramOutbox(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     last_error: Mapped[str | None] = mapped_column(String)
-
-
-class TelegramInbox(Base):
-    __tablename__ = "telegram_inbox"
-
-    source_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    kind: Mapped[str] = mapped_column(String(12), primary_key=True)
-    revision: Mapped[str] = mapped_column(String(80), primary_key=True)
-    payload: Mapped[bytes | None] = mapped_column(LargeBinary)
-    outbox_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("telegram_outbox.id", ondelete="CASCADE"))
