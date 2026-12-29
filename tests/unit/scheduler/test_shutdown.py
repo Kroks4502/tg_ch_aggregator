@@ -52,7 +52,8 @@ async def test_scheduler_initializes_user_before_connecting_jobs(mocker):
     await run.run_scheduler(client, bot)
 
     jobs = {call.kwargs["id"]: call for call in add_job.call_args_list}
-    assert len(jobs) == 8
+    assert len(jobs) == 9
+    assert jobs["cleanup_delivery_queue"].kwargs["minutes"] == 10
     for name, args, interval in [
         ("processing_unread_messages_job", [client], 5),
         ("update_users_info_job", [bot, 42], 180),

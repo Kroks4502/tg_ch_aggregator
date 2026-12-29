@@ -7,7 +7,7 @@ from telethon import errors as telethon_errors
 from telethon.types import MessageMediaPoll
 
 from alerts.regex_rule import check_message_by_regex_alert_rule
-from common.db_json_fields import PENDING_PUBLICATION
+from common.db_json_fields import DELIVERY_COMMAND_ID, PENDING_PUBLICATION
 from common.notifier_registry import get_user_error_notifier
 from db import AsyncSessionLocal
 from models import MessageHistory, Source
@@ -147,6 +147,8 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
 
         for history_obj in history.values():
             history_obj.data = {**history_obj.data, PENDING_PUBLICATION: True}
+            if isinstance(command_id := getattr(client, "delivery_command_id", None), int):
+                history_obj.data[DELIVERY_COMMAND_ID] = command_id
         try:
             await _save_history(history.values())
         except BaseException:

@@ -5,8 +5,7 @@ from telethon.types import MessageService
 
 from db import AsyncSessionLocal
 from models import Source
-from plugins.user.sources_monitoring.new_message import handle_new_messages
-from plugins.user.sources_monitoring.service_message import on_service_message
+from plugins.user.delivery.queue import enqueue
 
 logger = logging.getLogger(__name__)
 
@@ -16,15 +15,14 @@ async def processing_unread_messages_job(telethon_user_client):
     logger.debug("Starting job...")
     groups = await _get_unread_message_groups(telethon_user_client)
     logger.info("Found %d message groups (singles + albums)", len(groups))
+    watermarks: dict[int, int] = {}
     for messages in groups:
         first = messages[0]
-        if isinstance(first, MessageService):
-            await on_service_message(telethon_user_client, first)
-        else:
-            logger.info(
-                "Unread Telegram scan: source=%s messages=%s", first.chat_id, [message.id for message in messages]
-            )
-            await handle_new_messages(telethon_user_client, messages)
+        kind = "service" if isinstance(first, MessageService) else "new"
+        await enqueue(first.chat_id, kind, messages)
+        watermarks[first.chat_id] = max(watermarks.get(first.chat_id, 0), *(message.id for message in messages))
+    for source_id, max_id in watermarks.items():
+        await enqueue(source_id, "ack", deleted_ids=[max_id])
     logger.debug("Job completed")
 
 

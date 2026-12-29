@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from sqlalchemy import select, text
@@ -79,10 +80,12 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             )
 
             history_obj = await session.scalar(
-                select(MessageHistory).where(
+                select(MessageHistory)
+                .where(
                     MessageHistory.source_id == message.chat_id,
                     MessageHistory.source_message_id == message.id,
                 )
+                .order_by(MessageHistory.category_message_id.is_(None), MessageHistory.id.desc())
             )
 
             if not history_obj:
@@ -158,6 +161,9 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
                 "media": edited.get("media") if replace_media else published.get("media"),
             }
 
+        except asyncio.CancelledError:
+            history_obj = None
+            raise
         except MessageBaseError as e:
             exc = e
         except telethon_errors.MessageNotModifiedError as error:

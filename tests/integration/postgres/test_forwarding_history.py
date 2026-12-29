@@ -156,3 +156,95 @@ async def test_filtered_and_unmonitored_posts_are_not_published(sessions, route)
         assert history.filter_id == rule.id
         assert history.category_message_id is None
         assert "exception" in history.data["first_message"]
+
+
+async def test_durable_delivery_deduplicates_and_processes_a_full_message_lifecycle(sessions, route, mocker):
+    from telethon import TelegramClient
+
+    from models import TelegramInbox, TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    client = TelegramClient(None, 123, "test")
+    mocker.patch.object(client, "get_input_entity", return_value=types.InputPeerChannel(2345678901, 1))
+    send = mocker.patch.object(
+        client, "send_message", return_value=types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
+    )
+    edit = mocker.patch.object(worker, "edited_message", wraps=worker.edited_message)
+    telegram_edit = mocker.patch.object(TelegramClient, "__call__", autospec=True)
+    remove = mocker.patch.object(client, "delete_messages")
+    acknowledge = mocker.patch.object(client, "send_read_acknowledge")
+
+    original = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
+    revision = types.Message(
+        id=10, peer_id=SOURCE_PEER, date=now, edit_date=now + timedelta(seconds=1), message="Edited"
+    )
+    await queue.enqueue(SOURCE_ID, "edit", [revision])
+    assert await worker.process_one(client)
+    edit.assert_not_awaited()
+
+    await queue.enqueue(SOURCE_ID, "new", [original])
+    await queue.enqueue(SOURCE_ID, "new", [original])
+    claimed, _ = await worker._claim_command()
+    assert claimed.kind == "new"
+    await worker._recover_interrupted_commands()
+    assert await worker.process_one(client)
+    send.assert_awaited_once()
+    acknowledge.assert_not_awaited()
+
+    async with sessions() as session:
+        commands = (await session.scalars(select(TelegramOutbox).order_by(TelegramOutbox.id))).all()
+        assert [command.status for command in commands] == ["pending", "done"]
+        commands[0].available_at = now
+        await session.commit()
+
+    assert await worker.process_one(client)
+    edit.assert_awaited_once()
+    assert "Edited" in telegram_edit.await_args.args[1].message
+
+    await queue.enqueue(SOURCE_ID, "delete", deleted_ids=[10])
+    assert await worker.process_one(client)
+    remove.assert_awaited_once_with(entity=CATEGORY_ID, message_ids=20)
+
+    await queue.enqueue(SOURCE_ID, "ack", deleted_ids=[10])
+    assert await worker.process_one(client)
+    acknowledge.assert_awaited_once_with(SOURCE_ID, max_id=10)
+
+    async with sessions() as session:
+        commands = (await session.scalars(select(TelegramOutbox).order_by(TelegramOutbox.id))).all()
+        assert all(command.status == "done" for command in commands)
+        assert len(commands) == 4
+        for command in commands:
+            command.finished_at = now - timedelta(days=8)
+        commands[-1].status = "sending"
+        await session.commit()
+
+    await worker._recover_interrupted_commands()
+    assert not await worker.process_one(client)
+    await queue.cleanup_delivery_queue()
+    async with sessions() as session:
+        remaining = (await session.scalars(select(TelegramOutbox))).one()
+        assert remaining.status == "reconcile"
+        assert (await session.scalars(select(TelegramInbox))).one().outbox_id == remaining.id
+
+
+async def test_live_and_unread_album_parts_share_one_outbox_command(sessions, route):
+    from models import TelegramInbox, TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
+    second = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="Second", grouped_id=123)
+    await queue.enqueue(SOURCE_ID, "new", [first])
+    await queue.enqueue(SOURCE_ID, "new", [first, second])
+
+    async with sessions() as session:
+        command = (await session.scalars(select(TelegramOutbox))).one()
+        events = (await session.scalars(select(TelegramInbox).order_by(TelegramInbox.message_id))).all()
+        assert [(event.message_id, event.outbox_id) for event in events] == [(10, command.id), (11, command.id)]
+        command.available_at = now
+        await session.commit()
+
+    claimed, events = await worker._claim_command()
+    assert (claimed.id, claimed.group_id) == (command.id, 123)
+    assert [event.message_id for event in events] == [10, 11]

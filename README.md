@@ -137,6 +137,20 @@ is still running, then restore it into a fresh PostgreSQL 18 volume or use `pg_u
 volume until the migrated database is verified. Alembic handles the application schema after the database
 upgrade. The production Compose configuration uses the external PostgreSQL instance.
 
+### Telegram forwarding queue
+
+Live Telegram events and the unread scan write to PostgreSQL. The forwarding worker
+publishes, edits and deletes messages from the outbox. The unread scan queues read
+acknowledgements after enqueueing its messages. The worker acknowledges a range once
+its queued publications have finished.
+
+The worker resumes commands interrupted before sending. If it stops after starting
+a Telegram mutation, the command moves to `reconcile` for manual verification.
+Check the source and destination before deciding how to resolve the command.
+Finished inbox and outbox entries are kept for seven days. Edits waiting for a missing
+source message expire after one day. Cleanup leaves active and reconciliation entries
+in place.
+
 ### Deployment
 
 **Docker Compose variants:**

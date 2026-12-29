@@ -32,6 +32,6 @@ async def test_userbot_failure_stops_and_awaits_polling(mocker):
     dispatcher = SimpleNamespace(start_polling=run_polling, stop_polling=request_stop)
 
     with pytest.raises(RuntimeError, match="userbot disconnected"):
-        await main._run_workers(dispatcher, None, None, None, asyncio.Event())
+        await main._run_workers(dispatcher, None, None, asyncio.Event())
 
     assert polling_has_exited.is_set()

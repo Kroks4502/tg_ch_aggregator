@@ -1,3 +1,4 @@
+import asyncio
 import datetime as dt
 import logging
 import types as builtin_types
@@ -66,10 +67,12 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
 
     async with AsyncSessionLocal() as session:
         history_obj = await session.scalar(
-            select(MessageHistory).where(
+            select(MessageHistory)
+            .where(
                 MessageHistory.source_id == chat_id,
                 MessageHistory.source_message_id == msg_id,
             )
+            .order_by(MessageHistory.category_message_id.is_(None), MessageHistory.id.desc())
         )
 
         try:
@@ -94,6 +97,9 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
                 chat_id,
                 msg_id,
             )
+        except asyncio.CancelledError:
+            history_obj = None
+            raise
         except MessageBaseError as e:
             exc = e
         except telethon_errors.BadRequestError as error:

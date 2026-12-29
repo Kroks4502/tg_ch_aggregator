@@ -45,9 +45,7 @@ async def test_unread_scan_completes_albums_and_processes_chats_in_order(mocker)
         stream(*reversed(second_album)),
         stream(),
     ]
-    processed = Mock()
-    mocker.patch.object(unread, "handle_new_messages", side_effect=lambda *args: processed.published(*args))
-    mocker.patch.object(unread, "on_service_message", side_effect=lambda *args: processed.service(*args))
+    enqueue = mocker.patch.object(unread, "enqueue")
 
     await unread.processing_unread_messages_job(client)
 
@@ -57,9 +55,12 @@ async def test_unread_scan_completes_albums_and_processes_chats_in_order(mocker)
         call(2, limit=2),
         call(2, max_id=4, limit=9),
     ]
-    assert processed.mock_calls == [
-        call.published(client, [oldest_album_item, newer_album_item]),
-        call.service(client, service),
-        call.published(client, second_album),
-        call.published(client, [single]),
+    assert enqueue.await_args_list == [
+        call(1, "new", [oldest_album_item, newer_album_item]),
+        call(service.chat_id, "service", [service]),
+        call(2, "new", second_album),
+        call(1, "new", [single]),
+        call(1, "ack", deleted_ids=[6]),
+        call(service.chat_id, "ack", deleted_ids=[3]),
+        call(2, "ack", deleted_ids=[5]),
     ]

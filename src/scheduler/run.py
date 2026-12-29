@@ -3,6 +3,7 @@ import asyncio
 from apscheduler.events import EVENT_SCHEDULER_SHUTDOWN
 from apscheduler.triggers.cron import CronTrigger
 
+from plugins.user.delivery.queue import cleanup_delivery_queue
 from scheduler import add_job, scheduler, wait_for_active_jobs
 from scheduler.jobs.alerts import add_all_evaluation_counter_rule_job
 from scheduler.jobs.cleanup_message_history import cleanup_message_history_job
@@ -31,6 +32,7 @@ async def run_scheduler(user_client, bot):
         id=cleanup_message_history_job.__name__,
         max_instances=1,
     )
+    add_job(cleanup_delivery_queue, "interval", minutes=10, id="cleanup_delivery_queue", max_instances=1)
     scheduler.start()
 
 
