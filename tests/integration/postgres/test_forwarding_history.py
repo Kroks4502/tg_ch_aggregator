@@ -236,7 +236,7 @@ async def test_live_and_unread_album_parts_share_one_outbox_command(sessions, ro
     first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
     second = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="Second", grouped_id=123)
     await queue.enqueue(SOURCE_ID, "new", [first])
-    await queue.enqueue(SOURCE_ID, "new", [first, second])
+    await queue.enqueue_unread_batch(SOURCE_ID, [first, second])
 
     async with sessions() as session:
         command = (await session.scalars(select(TelegramOutbox))).one()

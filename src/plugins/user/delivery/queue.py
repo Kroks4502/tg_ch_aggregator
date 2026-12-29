@@ -5,6 +5,7 @@ from hashlib import sha256
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
+from telethon.types import MessageService
 
 from db import AsyncSessionLocal
 from models import TelegramInbox, TelegramOutbox
@@ -15,20 +16,34 @@ ORPHAN_EDIT_RETENTION = timedelta(days=1)
 
 
 async def enqueue(source_id: int, kind: str, messages=(), *, deleted_ids=()) -> None:
+    if kind in {"delete", "ack"}:
+        events = ((kind, message_id, "", None, None) for message_id in deleted_ids)
+    else:
+        events = (_message_event(kind, message) for message in messages)
+    await _enqueue_events(source_id, events)
+
+
+async def enqueue_unread_batch(source_id: int, messages: list) -> None:
+    events = (
+        _message_event("service" if isinstance(message, MessageService) else "new", message) for message in messages
+    )
+    await _enqueue_events(source_id, events)
+
+
+def _message_event(kind, message):
+    payload = bytes(message)
+    revision = sha256(payload).hexdigest() if kind == "edit" else ""
+    group_id = getattr(message, "grouped_id", None) if kind == "new" else None
+    return kind, message.id, revision, payload, group_id
+
+
+async def _enqueue_events(source_id, events) -> None:
     now = datetime.now(UTC)
     async with AsyncSessionLocal() as session, session.begin():
         # Serialize ingest for a source across both producers and application instances.
         await session.execute(text("SELECT pg_advisory_xact_lock(:source_id)"), {"source_id": source_id})
-        if kind in {"delete", "ack"}:
-            for message_id in deleted_ids:
-                await _enqueue_event(session, source_id, kind, message_id, "", None, None, now)
-            return
-
-        for message in messages:
-            payload = bytes(message)
-            revision = sha256(payload).hexdigest() if kind == "edit" else ""
-            group_id = getattr(message, "grouped_id", None) if kind == "new" else None
-            await _enqueue_event(session, source_id, kind, message.id, revision, payload, group_id, now)
+        for kind, message_id, revision, payload, group_id in events:
+            await _enqueue_event(session, source_id, kind, message_id, revision, payload, group_id, now)
 
 
 async def _enqueue_event(session, source_id, kind, message_id, revision, payload, group_id, now):

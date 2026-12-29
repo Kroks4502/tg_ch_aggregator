@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
@@ -13,54 +13,73 @@ async def stream(*items):
         yield item
 
 
-@pytest.mark.asyncio
-async def test_unread_scan_completes_albums_and_processes_chats_in_order(mocker):
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-
-    def message(chat_id, message_id, grouped_id=None):
-        return SimpleNamespace(
-            id=message_id, chat_id=chat_id, grouped_id=grouped_id, date=start + timedelta(seconds=message_id)
-        )
-
-    oldest_album_item = message(1, 1, 10)
-    newer_album_item = message(1, 2, 10)
-    second_album = [message(2, 4, 10), message(2, 5, 10)]
-    single = message(1, 6)
-    service = MessageService(
-        id=3, peer_id=PeerChannel(1), date=start + timedelta(seconds=3), action=MessageActionPinMessage()
+def dialog(chat_id, read_through, top_message, unread_count):
+    return SimpleNamespace(
+        id=chat_id,
+        unread_count=unread_count,
+        dialog=SimpleNamespace(read_inbox_max_id=read_through, top_message=top_message),
     )
 
+
+def message(message_id, grouped_id=None):
+    return SimpleNamespace(id=message_id, grouped_id=grouped_id)
+
+
+def setup_scan(mocker, *dialogs):
     db = mocker.patch.object(unread, "AsyncSessionLocal").return_value.__aenter__.return_value
     db.scalars = AsyncMock(return_value=Mock(all=Mock(return_value=[1, 2, 3])))
     client = Mock()
-    client.iter_dialogs.return_value = stream(
-        SimpleNamespace(id=1, unread_count=3),
-        SimpleNamespace(id=2, unread_count=2),
-        SimpleNamespace(id=3, unread_count=0),
-        SimpleNamespace(id=4, unread_count=2),
+    client.iter_dialogs.return_value = stream(*dialogs)
+    return client, mocker.patch.object(unread, "enqueue_unread_batch"), mocker.patch.object(unread, "enqueue")
+
+
+async def test_unread_scan_keeps_albums_in_one_batch_and_restores_first_album(mocker):
+    mocker.patch.object(unread, "UNREAD_BATCH_SIZE", 3)
+    client, enqueue_batch, enqueue = setup_scan(
+        mocker, dialog(1, 2, 10, 8), dialog(2, 10, 11, 1), dialog(3, 1, 1, 0), dialog(4, 1, 2, 1)
     )
+    first_album = [message(i, 100) for i in range(1, 5)]
+    second_album = [message(i, 200) for i in (7, 8)]
+    service = MessageService(
+        id=6, peer_id=PeerChannel(1), date=datetime(2026, 1, 1, tzinfo=UTC), action=MessageActionPinMessage()
+    )
+    fifth, ninth, tenth, other = map(message, (5, 9, 10, 11))
     client.iter_messages.side_effect = [
-        stream(single, service, newer_album_item),
-        stream(oldest_album_item, message(1, 0), message(1, -1, 10)),
-        stream(*reversed(second_album)),
-        stream(),
+        stream(*first_album[2:], fifth, service, *second_album, ninth, tenth),
+        stream(first_album[1], first_album[0]),
+        stream(other),
     ]
-    enqueue = mocker.patch.object(unread, "enqueue")
 
     await unread.processing_unread_messages_job(client)
 
     assert client.iter_messages.call_args_list == [
-        call(1, limit=3),
-        call(1, max_id=2, limit=9),
-        call(2, limit=2),
-        call(2, max_id=4, limit=9),
+        call(1, min_id=2, max_id=11, reverse=True),
+        call(1, max_id=3, limit=9),
+        call(2, min_id=10, max_id=12, reverse=True),
     ]
-    assert enqueue.await_args_list == [
-        call(1, "new", [oldest_album_item, newer_album_item]),
-        call(service.chat_id, "service", [service]),
-        call(2, "new", second_album),
-        call(1, "new", [single]),
-        call(1, "ack", deleted_ids=[6]),
-        call(service.chat_id, "ack", deleted_ids=[3]),
-        call(2, "ack", deleted_ids=[5]),
+    assert enqueue_batch.await_args_list == [
+        call(1, first_album),
+        call(1, [fifth, service]),
+        call(1, [*second_album, ninth]),
+        call(1, [tenth]),
+        call(2, [other]),
     ]
+    assert enqueue.await_args_list == [call(1, "ack", deleted_ids=[10]), call(2, "ack", deleted_ids=[11])]
+
+
+async def test_unread_scan_commits_partial_batches_without_ack_if_read_fails(mocker):
+    mocker.patch.object(unread, "UNREAD_BATCH_SIZE", 2)
+    client, enqueue_batch, enqueue = setup_scan(mocker, dialog(1, 0, 20, 20))
+
+    async def interrupted():
+        for i in range(1, 5):
+            yield message(i)
+        enqueue_batch.assert_awaited_once()
+        raise ConnectionError("dialog interrupted")
+
+    client.iter_messages.return_value = interrupted()
+    with pytest.raises(ConnectionError, match="dialog interrupted"):
+        await unread.processing_unread_messages_job(client)
+
+    assert [item.id for item in enqueue_batch.await_args.args[1]] == [1, 2]
+    enqueue.assert_not_awaited()

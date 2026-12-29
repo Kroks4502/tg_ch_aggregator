@@ -1,68 +1,70 @@
 import logging
 
 from sqlalchemy import select
-from telethon.types import MessageService
 
 from db import AsyncSessionLocal
 from models import Source
-from plugins.user.delivery.queue import enqueue
+from plugins.user.delivery.queue import enqueue, enqueue_unread_batch
 
 logger = logging.getLogger(__name__)
+UNREAD_BATCH_SIZE = 100
 
 
 async def processing_unread_messages_job(telethon_user_client):
-    """Обработка непрочитанных сообщений UserBot."""
-    logger.debug("Starting job...")
-    groups = await _get_unread_message_groups(telethon_user_client)
-    logger.info("Found %d message groups (singles + albums)", len(groups))
-    watermarks: dict[int, int] = {}
-    for messages in groups:
-        first = messages[0]
-        kind = "service" if isinstance(first, MessageService) else "new"
-        await enqueue(first.chat_id, kind, messages)
-        watermarks[first.chat_id] = max(watermarks.get(first.chat_id, 0), *(message.id for message in messages))
-    for source_id, max_id in watermarks.items():
-        await enqueue(source_id, "ack", deleted_ids=[max_id])
-    logger.debug("Job completed")
-
-
-async def _get_unread_message_groups(telethon_user_client) -> list[list]:
-    """
-    Получить непрочитанные сообщения из источников, сгруппированные по альбомам.
-
-    Возвращает список групп, каждая группа = [message] для одиночного
-    или [msg1, msg2, ...] для альбома, отсортированный по дате первого сообщения.
-    """
-    logger.debug("Getting unread messages...")
-
     async with AsyncSessionLocal() as session:
         rows = await session.scalars(select(Source.id).where(Source.is_deleted.is_(False)))
         sources_ids: set[int] = set(rows.all())
 
-    albums: dict[tuple[int, int], list] = {}
-    singles: list[list] = []
-
     async for dialog in telethon_user_client.iter_dialogs():
-        if dialog.unread_count == 0 or dialog.id not in sources_ids:
-            continue
-        logger.debug("Dialog %s has %d unread messages", dialog.id, dialog.unread_count)
+        if dialog.unread_count and dialog.id in sources_ids:
+            await _enqueue_unread_dialog(telethon_user_client, dialog)
 
-        oldest = None
-        async for msg in telethon_user_client.iter_messages(dialog.id, limit=dialog.unread_count):
-            oldest = msg
-            if not getattr(msg, "grouped_id", None):
-                singles.append([msg])
-            else:
-                albums.setdefault((msg.chat_id, msg.grouped_id), []).append(msg)
 
-        # Окно непрочитанных может начинаться в середине альбома.
-        if oldest and getattr(oldest, "grouped_id", None):
-            album = albums[(oldest.chat_id, oldest.grouped_id)]
-            async for msg in telethon_user_client.iter_messages(dialog.id, max_id=oldest.id, limit=9):
-                if getattr(msg, "grouped_id", None) != oldest.grouped_id:
+async def _enqueue_unread_dialog(client, dialog):
+    batch = []
+    max_id = None
+    async for group in _iter_unread_groups(client, dialog):
+        if batch and len(batch) + len(group) > UNREAD_BATCH_SIZE:
+            await enqueue_unread_batch(dialog.id, batch)
+            batch = []
+        batch.extend(group)
+        max_id = group[-1].id
+
+    if batch:
+        await enqueue_unread_batch(dialog.id, batch)
+    if max_id is not None:
+        await enqueue(dialog.id, "ack", deleted_ids=[max_id])
+        logger.debug("Queued unread messages for source %s through message %s", dialog.id, max_id)
+
+
+async def _iter_unread_groups(client, dialog):
+    group = []
+    group_id = None
+    first = True
+    # Freeze the unread range and read oldest first so newly arriving messages
+    # cannot extend this scan or move its acknowledgement watermark.
+    async for message in client.iter_messages(
+        dialog.id,
+        min_id=dialog.dialog.read_inbox_max_id,
+        max_id=dialog.dialog.top_message + 1,
+        reverse=True,
+    ):
+        message_group = getattr(message, "grouped_id", None)
+        if group and (message_group is None or message_group != group_id):
+            yield group
+            group = []
+
+        if first and message_group is not None:
+            # The read cursor can cut through the first album.
+            async for earlier in client.iter_messages(dialog.id, max_id=message.id, limit=9):
+                if getattr(earlier, "grouped_id", None) != message_group:
                     break
-                album.append(msg)
+                group.append(earlier)
+            group.reverse()
 
-    album_groups = [sorted(msgs, key=lambda m: m.id) for msgs in albums.values()]
-    all_groups = singles + album_groups
-    return sorted(all_groups, key=lambda msgs: msgs[0].date)
+        group.append(message)
+        group_id = message_group
+        first = False
+
+    if group:
+        yield group
