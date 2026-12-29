@@ -26,6 +26,7 @@ from plugins.user.exceptions import (
 )
 from plugins.user.sources_monitoring.common import (
     add_header,
+    album_publication_lock,
     cut_long_message,
     get_filter_id_or_none,
     get_reply_to,
@@ -82,7 +83,17 @@ async def on_new_message(event, album_collector):
         await handle_new_messages(client, [message])
 
 
-async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C901
+async def handle_new_messages(client, source_messages: list) -> None:
+    first_message = source_messages[0]
+    if first_message.grouped_id is None:
+        await _publish_new_messages(client, source_messages)
+        return
+
+    async with album_publication_lock(first_message):
+        await _publish_new_messages(client, source_messages)
+
+
+async def _publish_new_messages(client, source_messages: list) -> None:  # noqa: C901
     """
     Основная логика обработки нового сообщения (одиночного или альбома).
     Вызывается и из event handler'а, и из processing_unread_messages_job.
