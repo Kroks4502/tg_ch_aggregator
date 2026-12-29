@@ -2,7 +2,9 @@
 Общие утилиты для обработки сообщений из источников (Telethon).
 """
 
+import asyncio
 import logging
+from weakref import WeakValueDictionary
 
 from async_lru import alru_cache
 from sqlalchemy import select
@@ -38,8 +40,13 @@ from plugins.user.utils.text_length import tg_len
 from settings import TELEGRAM_MAX_CAPTION_LENGTH, TELEGRAM_MAX_TEXT_LENGTH
 
 blocking_messages = ChatsLocks("all")
+_album_publication_locks: WeakValueDictionary[tuple[int, int], asyncio.Lock] = WeakValueDictionary()
 
 log = logging.getLogger(__name__)
+
+
+def album_publication_lock(message) -> asyncio.Lock:
+    return _album_publication_locks.setdefault((message.chat_id, message.grouped_id), asyncio.Lock())
 
 
 def set_blocking(operation: Operation, message, block_value: int) -> MessagesLocks:

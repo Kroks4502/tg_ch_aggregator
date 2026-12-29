@@ -3,7 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
-from telethon.types import MessageActionPinMessage, MessageService, PeerChannel
+from telethon.errors import RpcCallFailError
+from telethon.tl.functions.messages import GetDialogsRequest
+from telethon.tl.functions.updates import GetStateRequest
+from telethon.types import InputPeerEmpty, MessageActionPinMessage, MessageService, PeerChannel
 
 from scheduler.jobs import processing_unread_messages as unread
 
@@ -83,3 +86,44 @@ async def test_unread_scan_commits_partial_batches_without_ack_if_read_fails(moc
 
     assert [item.id for item in enqueue_batch.await_args.args[1]] == [1, 2]
     enqueue.assert_not_awaited()
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "exhausted", "other_request"])
+async def test_unread_scan_retries_only_temporary_dialog_failure(mocker, outcome):
+    client, enqueue_batch, enqueue = setup_scan(mocker)
+    unread_dialog = dialog(1, 0, 1, 1)
+    request = (
+        GetStateRequest()
+        if outcome == "other_request"
+        else GetDialogsRequest(offset_date=None, offset_id=0, offset_peer=InputPeerEmpty(), limit=100, hash=0)
+    )
+
+    async def failed_page():
+        yield unread_dialog
+        raise RpcCallFailError(request)
+
+    client.iter_dialogs.side_effect = [
+        failed_page(),
+        stream(unread_dialog) if outcome == "recovered" else failed_page(),
+    ]
+    post = message(1)
+    client.iter_messages.side_effect = [stream(post), stream(post)]
+    sleep = mocker.patch.object(unread.asyncio, "sleep")
+
+    if outcome == "recovered":
+        await unread.processing_unread_messages_job(client)
+    else:
+        with pytest.raises(RpcCallFailError):
+            await unread.processing_unread_messages_job(client)
+
+    # A first dialog already committed before the listing failed. Re-enqueueing it
+    # on the one allowed retry is safe because PostgreSQL deduplicates both rows.
+    attempts = 1 if outcome == "other_request" else 2
+    assert client.iter_dialogs.call_count == attempts
+    assert enqueue_batch.await_args_list == [call(1, [post])] * attempts
+    assert enqueue.await_args_list == [call(1, "ack", deleted_ids=[1])] * attempts
+    if attempts == 1:
+        sleep.assert_not_awaited()
+    else:
+        sleep.assert_awaited_once()
+        assert 30 <= sleep.await_args.args[0] <= 60

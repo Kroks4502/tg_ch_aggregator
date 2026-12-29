@@ -1,6 +1,10 @@
+import asyncio
 import logging
+from random import uniform
 
 from sqlalchemy import select
+from telethon.errors import ServerError, TimedOutError
+from telethon.tl.functions.messages import GetDialogsRequest
 
 from db import AsyncSessionLocal
 from models import Source
@@ -11,6 +15,18 @@ UNREAD_BATCH_SIZE = 100
 
 
 async def processing_unread_messages_job(telethon_user_client):
+    try:
+        await _scan_unread_dialogs(telethon_user_client)
+    except (ServerError, TimedOutError) as error:
+        if not isinstance(error.request, GetDialogsRequest):
+            raise
+        delay = uniform(30, 60)
+        logger.warning("Telegram dialog listing failed. Retrying unread scan in %.1fs: %s", delay, error)
+        await asyncio.sleep(delay)
+        await _scan_unread_dialogs(telethon_user_client)
+
+
+async def _scan_unread_dialogs(telethon_user_client):
     async with AsyncSessionLocal() as session:
         rows = await session.scalars(select(Source.id).where(Source.is_deleted.is_(False)))
         sources_ids: set[int] = set(rows.all())
