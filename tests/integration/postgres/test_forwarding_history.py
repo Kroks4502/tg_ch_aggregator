@@ -279,3 +279,94 @@ async def test_live_and_unread_album_parts_share_one_delivery_batch(sessions, ro
     async with sessions() as session:
         events = (await session.scalars(select(TelegramOutbox))).all()
         assert {event.status for event in events} == {"reconcile"}
+
+
+@pytest.mark.parametrize("first_delivery", ["done", "reconcile"])
+async def test_part_arriving_after_album_claim_is_kept_for_reconciliation(sessions, route, mocker, first_delivery):
+    from models import TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
+    late = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="Late", grouped_id=123)
+    await queue.enqueue(SOURCE_ID, "new", [first])
+    async with sessions() as session:
+        event = (await session.scalars(select(TelegramOutbox))).one()
+        event.available_at = now
+        await session.commit()
+
+    claimed, _ = await worker._claim_command()
+    await queue.enqueue(SOURCE_ID, "new", [late])
+    await worker._set_command(claimed, first_delivery)
+    async with sessions() as session:
+        late_event = (await session.scalars(select(TelegramOutbox).where(TelegramOutbox.message_id == 11))).one()
+        late_event.available_at = now
+        await session.commit()
+
+    publish = mocker.patch.object(worker, "handle_new_messages")
+    assert await worker.process_one(AsyncMock())
+    publish.assert_not_awaited()
+    async with sessions() as session:
+        late_event = (await session.scalars(select(TelegramOutbox).where(TelegramOutbox.message_id == 11))).one()
+        assert late_event.status == "reconcile"
+        assert "Late parts for album 123" in late_event.last_error
+        assert late_event.finished_at is None
+
+
+async def test_ack_waits_for_pending_publication_but_can_pass_reconciliation(sessions, route):
+    from models import TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    message = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
+    await queue.enqueue(SOURCE_ID, "new", [message])
+    publication, _ = await worker._claim_command()
+    await worker._set_command(publication, "pending", delay=timedelta(minutes=1))
+    await queue.enqueue(SOURCE_ID, "ack", deleted_ids=[20])
+
+    client = AsyncMock()
+    assert await worker.process_one(client)
+    client.send_read_acknowledge.assert_not_awaited()
+    async with sessions() as session:
+        rows = (await session.scalars(select(TelegramOutbox).order_by(TelegramOutbox.id))).all()
+        rows[0].status = "reconcile"
+        rows[1].available_at = now
+        await session.commit()
+
+    assert await worker.process_one(client)
+    client.send_read_acknowledge.assert_awaited_once_with(SOURCE_ID, max_id=20)
+    await queue.cleanup_delivery_queue()
+    async with sessions() as session:
+        states = (await session.scalars(select(TelegramOutbox.status).order_by(TelegramOutbox.id))).all()
+        assert states == ["reconcile", "done"]
+
+
+async def test_flood_wait_reschedules_publication_without_duplicate_history(sessions, route, mocker):
+    from telethon import TelegramClient
+    from telethon.errors import FloodWaitError
+
+    from models import TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    client = TelegramClient(None, 123, "test")
+    sent = types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
+    send = mocker.patch.object(client, "send_message", side_effect=[FloodWaitError(request=None, capture=90), sent])
+    message = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
+    await queue.enqueue(SOURCE_ID, "new", [message])
+    assert await worker.process_one(client)
+
+    async with sessions() as session:
+        assert (await session.scalars(select(MessageHistory))).all() == []
+        event = (await session.scalars(select(TelegramOutbox))).one()
+        assert event.status == "pending"
+        assert event.available_at >= now + timedelta(seconds=90)
+        event.available_at = now
+        await session.commit()
+
+    assert await worker.process_one(client)
+    assert send.await_count == 2
+    async with sessions() as session:
+        history = (await session.scalars(select(MessageHistory))).one()
+        assert (history.source_message_id, history.category_message_id) == (10, 20)
+        assert PENDING_PUBLICATION not in history.data

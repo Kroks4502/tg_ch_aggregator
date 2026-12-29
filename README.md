@@ -144,10 +144,12 @@ Live Telegram events and the unread scan write to a single PostgreSQL table,
 claims all pending parts of an album together and publishes, edits and deletes messages. The unread scan reads each
 dialog oldest first and writes batches of up to 100 messages, keeping each album
 together. It queues a read acknowledgement after saving that dialog's unread range.
-The worker acknowledges the range once its queued publications have finished.
+The worker acknowledges the range once its queued publications have finished or
+been durably set aside for reconciliation.
 
 The worker resumes commands interrupted before sending. If it stops after starting
 a Telegram mutation, the command moves to `reconcile` for manual verification.
+Additional parts of an album already processed are also held for reconciliation.
 Check the source and destination before deciding how to resolve the command.
 Finished queue entries are kept for seven days. Edits waiting for a missing
 source message expire after one day. Cleanup leaves active and reconciliation entries

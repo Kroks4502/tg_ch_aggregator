@@ -138,6 +138,14 @@ class PublicationWaitInterrupted(asyncio.CancelledError):
     """Publication was cancelled while waiting after an explicit Telegram rejection."""
 
 
+class PublicationDeferred(PublicationWaitInterrupted):
+    """A durable sender will retry after Telegram explicitly rejected the request."""
+
+    def __init__(self, seconds: int):
+        self.seconds = max(1, seconds)
+        super().__init__(f"Telegram requested a {self.seconds}s wait")
+
+
 async def retry_publication_on_flood_wait(operation, *args, **kwargs):
     while True:
         try:

@@ -38,6 +38,7 @@ from plugins.user.types import Operation
 from plugins.user.utils.cleanup import cleanup_message
 from plugins.user.utils.dump import dump_message
 from plugins.user.utils.telethon_helpers import (
+    PublicationDeferred,
     PublicationWaitInterrupted,
     copy_message,
     forward_messages,
@@ -219,6 +220,11 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
         return
     except (MessageBlockedByIdError, MessageBlockedByMediaGroupError):
         return
+    except PublicationDeferred:
+        # The worker removes the reservation in the transaction that schedules the retry.
+        history.clear()
+        rate_limited = True
+        raise
     except PublicationWaitInterrupted:
         rate_limited = True
         raise
