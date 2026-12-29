@@ -2,16 +2,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+from aiogram.exceptions import TelegramNetworkError, TelegramServerError
 from aiogram.methods import GetChat, GetUpdates
 
-import clients
+from clients import _log_polling_outages
 
 
 @pytest.mark.parametrize("errors", [(TelegramServerError, TelegramNetworkError), (TelegramNetworkError,)])
 async def test_polling_logs_one_outage_until_first_success(caplog, errors):
     caplog.set_level("INFO", logger="clients")
-    middleware = clients._log_polling_outages()
+    middleware = _log_polling_outages()
     bot = SimpleNamespace(id=123)
     updates = GetUpdates()
     chat = GetChat(chat_id=42)
@@ -37,27 +37,45 @@ async def test_polling_logs_one_outage_until_first_success(caplog, errors):
     assert f"failures={len(errors)}" in caplog.records[1].message
 
 
-async def test_polling_waits_for_retry_after_before_returning_control(mocker, caplog):
-    caplog.set_level("INFO", logger="clients")
-    middleware = clients._log_polling_outages()
-    bot = SimpleNamespace(id=123)
-    updates = GetUpdates(offset=42)
-    chat = GetChat(chat_id=42)
-    request = AsyncMock(
-        side_effect=[TelegramRetryAfter(chat, "rate limited", 8), TelegramRetryAfter(updates, "rate limited", 5), []]
-    )
-    sleep = mocker.patch.object(clients.asyncio, "sleep")
+@pytest.mark.parametrize(("backoff", "remaining"), [(1, 4), (5, 0), (6, 0)])
+async def test_polling_honors_retry_after_and_logs_recovery_in_production(mocker, caplog, tmp_path, backoff, remaining):
+    import logging
 
-    with pytest.raises(TelegramRetryAfter):
-        await middleware(request, bot, chat)
-    sleep.assert_not_awaited()
+    from aiogram.exceptions import TelegramRetryAfter
+
+    import settings
+
+    logger = logging.getLogger("clients")
+    caplog.set_level(logging.INFO)
+    mocker.patch.object(settings, "DEVELOP_MODE", False)
+    mocker.patch.object(settings, "LOGS_DIR", tmp_path)
+    mocker.patch.object(logger, "level", logger.level)
+    settings.configure_logging()
+    assert logger.level == logging.INFO
+
+    clock = mocker.patch("clients.monotonic", return_value=100.0)
+    wait = mocker.patch("clients.sleep", new_callable=AsyncMock)
+    wait.side_effect = lambda delay: setattr(clock, "return_value", clock.return_value + delay)
+    middleware = _log_polling_outages()
+    bot = SimpleNamespace(id=123)
+    updates = GetUpdates()
+    request = AsyncMock(side_effect=TelegramRetryAfter(updates, "rate limit", retry_after=5))
 
     with pytest.raises(TelegramRetryAfter):
         await middleware(request, bot, updates)
-    sleep.assert_awaited_once_with(5)
-    assert request.await_count == 2
+    wait.assert_not_awaited()
 
-    assert await middleware(request, bot, updates) == []
-    request.assert_awaited_with(bot, updates)
-    assert updates.offset == 42
-    assert "Telegram polling recovered" in caplog.text
+    clock.return_value = 100.0 + backoff
+    chat = GetChat(chat_id=42)
+    request.side_effect = None
+    request.return_value = []
+    await middleware(request, bot, chat)
+    wait.assert_not_awaited()
+
+    await middleware(request, bot, updates)
+    await middleware(request, bot, updates)
+    if remaining:
+        wait.assert_awaited_once_with(remaining)
+    else:
+        wait.assert_not_awaited()
+    assert sum("Telegram polling recovered" in record.message for record in caplog.records) == 1

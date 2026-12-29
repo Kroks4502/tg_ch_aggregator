@@ -97,6 +97,7 @@ def configure_logging():
 
     for name in (
         "apscheduler",
+        "clients",
         "plugins.user.sources_monitoring.new_message",
         "scheduler.jobs.processing_unread_messages",
     ):
