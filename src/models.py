@@ -135,6 +135,7 @@ class TelegramOutbox(Base):
     kind: Mapped[str] = mapped_column(String(12))
     status: Mapped[str] = mapped_column(String(16), server_default="pending")
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")

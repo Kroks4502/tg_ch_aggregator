@@ -1,5 +1,6 @@
 import logging
 from asyncio import sleep
+from contextvars import ContextVar
 from time import monotonic
 
 from aiogram import Bot
@@ -14,6 +15,15 @@ from settings import API_HASH, API_ID, BOT_TOKEN, IS_ONLY_BOT, SESSIONS_DIR, TEL
 _user_client: TelegramClient | None = None
 userbot_me_id: int | None = None
 logger = logging.getLogger(__name__)
+defer_telegram_flood_wait: ContextVar[bool] = ContextVar("defer_telegram_flood_wait", default=False)
+
+
+class UserTelegramClient(TelegramClient):
+    @TelegramClient.flood_sleep_threshold.getter
+    def flood_sleep_threshold(self):
+        if defer_telegram_flood_wait.get():
+            return 0
+        return super().flood_sleep_threshold
 
 
 def create_bot() -> Bot:
@@ -67,7 +77,7 @@ def create_user_client() -> TelegramClient:
     global _user_client
     if not IS_ONLY_BOT:
         SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-    _user_client = TelegramClient(
+    _user_client = UserTelegramClient(
         None if IS_ONLY_BOT else str(TELETHON_SESSION_PATH),
         api_id=API_ID,
         api_hash=API_HASH,

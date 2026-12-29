@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import BigInteger, delete, or_, select, text, update
+from sqlalchemy import BigInteger, delete, or_, select, text, tuple_, update
 from sqlalchemy.orm import aliased
 from telethon import errors
 from telethon.extensions import BinaryReader
@@ -16,6 +16,7 @@ from telethon.tl.functions.messages import (
     SendMultiMediaRequest,
 )
 
+from clients import defer_telegram_flood_wait
 from common.db_json_fields import DELIVERY_COMMAND_ID, PENDING_PUBLICATION
 from db import AsyncSessionLocal, get_engine
 from models import MessageHistory, Source, TelegramOutbox
@@ -79,6 +80,7 @@ class DeliveryClient:
     async def _mutate(self, operation, *args, **kwargs):
         await _set_command(self.command, "sending")
         self.sending = True
+        token = defer_telegram_flood_wait.set(True)
         try:
             return await operation(*args, **kwargs)
         except errors.FloodWaitError as error:
@@ -90,6 +92,8 @@ class DeliveryClient:
         except Exception:
             self.uncertain = True
             raise
+        finally:
+            defer_telegram_flood_wait.reset(token)
 
     async def send_read_acknowledge(self, *_args, **_kwargs):
         # Read cursors are advanced by the durable scan command.
@@ -112,6 +116,7 @@ class DeliveryClient:
 
 
 async def _claim_command():
+    now = datetime.now(UTC)
     earlier = aliased(TelegramOutbox)
     earlier_source = aliased(Source)
     category = (
@@ -125,9 +130,21 @@ async def _claim_command():
         .join(earlier_source, earlier_source.id == earlier.source_id)
         .where(
             earlier_source.category_id == category,
-            earlier.id < TelegramOutbox.id,
+            tuple_(earlier.event_at, earlier.id) < tuple_(TelegramOutbox.event_at, TelegramOutbox.id),
             earlier.kind == "new",
             earlier.status.in_(("pending", "running", "sending")),
+        )
+        .exists()
+    )
+    sibling = aliased(TelegramOutbox)
+    album_not_ready = (
+        select(sibling.id)
+        .where(
+            sibling.source_id == TelegramOutbox.source_id,
+            sibling.group_id == TelegramOutbox.group_id,
+            sibling.kind == "new",
+            sibling.status.in_(("staged", "pending")),
+            (sibling.status == "staged") | (sibling.available_at > now),
         )
         .exists()
     )
@@ -137,10 +154,11 @@ async def _claim_command():
                 select(TelegramOutbox.id, TelegramOutbox.source_id, TelegramOutbox.group_id)
                 .where(
                     TelegramOutbox.status == "pending",
-                    TelegramOutbox.available_at <= datetime.now(UTC),
+                    TelegramOutbox.available_at <= now,
                     (TelegramOutbox.kind != "new") | ~earlier_publication,
+                    (TelegramOutbox.group_id.is_(None)) | ~album_not_ready,
                 )
-                .order_by(TelegramOutbox.available_at, TelegramOutbox.id)
+                .order_by(TelegramOutbox.event_at, TelegramOutbox.id)
                 .limit(1)
             )
         ).one_or_none()
@@ -159,7 +177,7 @@ async def _claim_command():
             )
         ).all()
         now = datetime.now(UTC)
-        if not events or any(event.available_at > now for event in events):
+        if not events or any(event.status != "pending" or event.available_at > now for event in events):
             return None, []
 
         attempts = max(event.attempts for event in events) + 1
@@ -240,7 +258,7 @@ async def _dispatch(client, command, events):
                     TelegramOutbox.source_id == command.source_id,
                     TelegramOutbox.message_id <= cutoff,
                     TelegramOutbox.kind.in_(("new", "service")),
-                    TelegramOutbox.status.in_(("pending", "running", "sending")),
+                    TelegramOutbox.status.in_(("staged", "pending", "running", "sending")),
                 )
                 .limit(1)
             )
@@ -250,11 +268,7 @@ async def _dispatch(client, command, events):
         return True
     history = await _history(command.source_id, [event.message_id for event in events])
     if kind == "delete":
-        if (
-            history
-            and history[0].category_message_id is not None
-            or any(item.data.get(PENDING_PUBLICATION) for item in history)
-        ):
+        if history:
             await _handle_deleted_message(client, command.source_id, events[0].message_id)
         return True
 

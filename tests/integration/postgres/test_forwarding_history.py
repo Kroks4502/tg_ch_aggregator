@@ -240,6 +240,7 @@ async def test_live_and_unread_album_parts_share_one_delivery_batch(sessions, ro
     third = types.Message(id=12, peer_id=SOURCE_PEER, date=now, message="Third", grouped_id=123)
     await queue.enqueue(SOURCE_ID, "new", [first])
     await queue.enqueue_unread_batch(SOURCE_ID, [first, second])
+    await queue.release_unread_scan()
 
     async with sessions() as session:
         events = (await session.scalars(select(TelegramOutbox).order_by(TelegramOutbox.message_id))).all()
@@ -370,3 +371,67 @@ async def test_flood_wait_reschedules_publication_without_duplicate_history(sess
         history = (await session.scalars(select(MessageHistory))).one()
         assert (history.source_message_id, history.category_message_id) == (10, 20)
         assert PENDING_PUBLICATION not in history.data
+
+
+async def test_delete_records_filtered_message_without_a_destination(sessions, route):
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    async with sessions() as session:
+        session.add(
+            MessageHistory(
+                source_id=SOURCE_ID,
+                source_message_id=10,
+                category_id=CATEGORY_ID,
+                created_at=now,
+                data={"first_message": {"exception": {"name": "MessageFilteredError"}}},
+            )
+        )
+        await session.commit()
+
+    await queue.enqueue(SOURCE_ID, "delete", deleted_ids=[10, 11])
+    client = AsyncMock()
+    assert await worker.process_one(client)
+    assert await worker.process_one(client)
+    client.delete_messages.assert_not_awaited()
+
+    async with sessions() as session:
+        history = (await session.scalars(select(MessageHistory))).one()
+        assert history.source_message_id == 10
+        assert history.deleted_at is not None
+
+
+async def test_unread_scan_releases_all_sources_in_chronological_order(sessions, route):
+    from sqlalchemy import update
+
+    from models import TelegramOutbox
+    from plugins.user.delivery import queue, worker
+
+    now = datetime.now(UTC)
+    other_peer = types.PeerChannel(1234567891)
+    other_id = SOURCE_ID - 1
+    async with sessions() as session:
+        session.add(Source(id=other_id, title="Second source", category_id=CATEGORY_ID))
+        await session.commit()
+
+    recent = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="Newest")
+    early = types.Message(id=21, peer_id=other_peer, date=now - timedelta(minutes=3), message="Oldest", grouped_id=42)
+    tail = types.Message(id=22, peer_id=other_peer, date=now - timedelta(minutes=1), message="Part", grouped_id=42)
+    middle = types.Message(id=12, peer_id=SOURCE_PEER, date=now - timedelta(minutes=2), message="Middle")
+
+    # The first dialog is encountered before the other dialog with the older album.
+    await queue.enqueue_unread_batch(SOURCE_ID, [middle, recent])
+    await queue.enqueue_unread_ack(SOURCE_ID, recent.id)
+    await queue.enqueue_unread_batch(other_id, [early, tail])
+    assert await worker._claim_command() == (None, [])
+    await queue.release_unread_scan()
+    async with sessions() as session:
+        await session.execute(update(TelegramOutbox).values(available_at=now))
+        await session.commit()
+
+    for expected in ([21, 22], [12], [11]):
+        command, events = await worker._claim_command()
+        assert [event.message_id for event in events] == expected
+        await worker._set_command(command, "done")
+    command, _ = await worker._claim_command()
+    assert command.kind == "ack"

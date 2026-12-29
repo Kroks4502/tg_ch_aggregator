@@ -8,13 +8,20 @@ from telethon.tl.functions.messages import GetDialogsRequest
 
 from db import AsyncSessionLocal
 from models import Source
-from plugins.user.delivery.queue import enqueue, enqueue_unread_batch
+from plugins.user.delivery.queue import enqueue_unread_ack, enqueue_unread_batch, release_unread_scan, unread_scan_lock
 
 logger = logging.getLogger(__name__)
 UNREAD_BATCH_SIZE = 100
 
 
 async def processing_unread_messages_job(telethon_user_client):
+    async with unread_scan_lock() as acquired:
+        if acquired:
+            await _scan_with_retry(telethon_user_client)
+            await release_unread_scan()
+
+
+async def _scan_with_retry(telethon_user_client):
     try:
         await _scan_unread_dialogs(telethon_user_client)
     except (ServerError, TimedOutError) as error:
@@ -49,7 +56,7 @@ async def _enqueue_unread_dialog(client, dialog):
     if batch:
         await enqueue_unread_batch(dialog.id, batch)
     if max_id is not None:
-        await enqueue(dialog.id, "ack", deleted_ids=[max_id])
+        await enqueue_unread_ack(dialog.id, max_id)
         logger.debug("Queued unread messages for source %s through message %s", dialog.id, max_id)
 
 

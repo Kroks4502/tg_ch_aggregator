@@ -1,5 +1,6 @@
 """PostgreSQL queue for Telegram events and their delivery state."""
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
@@ -7,17 +8,18 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from telethon.types import MessageService
 
-from db import AsyncSessionLocal
+from db import AsyncSessionLocal, get_engine
 from models import TelegramOutbox
 
 ALBUM_WINDOW = timedelta(seconds=1)
 DELIVERY_RETENTION = timedelta(days=7)
 ORPHAN_EDIT_RETENTION = timedelta(days=1)
+UNREAD_SCAN_LOCK = 905417553
 
 
 async def enqueue(source_id: int, kind: str, messages=(), *, deleted_ids=()) -> None:
     if kind in {"delete", "ack"}:
-        events = ((kind, message_id, "", None, None) for message_id in deleted_ids)
+        events = ((kind, message_id, "", None, None, None) for message_id in deleted_ids)
     else:
         events = (_message_event(kind, message) for message in messages)
     await _enqueue_events(source_id, events)
@@ -27,14 +29,18 @@ async def enqueue_unread_batch(source_id: int, messages: list) -> None:
     events = (
         _message_event("service" if isinstance(message, MessageService) else "new", message) for message in messages
     )
-    await _enqueue_events(source_id, events)
+    await _enqueue_events(source_id, events, staged=True)
+
+
+async def enqueue_unread_ack(source_id: int, message_id: int) -> None:
+    await _enqueue_events(source_id, [("ack", message_id, "", None, None, None)], staged=True)
 
 
 def _message_event(kind, message):
     payload = bytes(message)
     revision = sha256(payload).hexdigest() if kind == "edit" else ""
     group_id = getattr(message, "grouped_id", None) if kind == "new" else None
-    return kind, message.id, revision, payload, group_id
+    return kind, message.id, revision, payload, group_id, message.date
 
 
 async def lock_source(session, source_id: int):
@@ -46,11 +52,11 @@ def pending_album(source_id, group_id):
         TelegramOutbox.source_id == source_id,
         TelegramOutbox.group_id == group_id,
         TelegramOutbox.kind == "new",
-        TelegramOutbox.status == "pending",
+        TelegramOutbox.status.in_(("staged", "pending")),
     )
 
 
-async def _enqueue_events(source_id, events) -> None:
+async def _enqueue_events(source_id, events, *, staged=False) -> None:
     now = datetime.now(UTC)
     values = [
         {
@@ -60,9 +66,11 @@ async def _enqueue_events(source_id, events) -> None:
             "revision": revision,
             "payload": payload,
             "group_id": group_id,
+            "status": "staged" if staged else "pending",
             "available_at": now + ALBUM_WINDOW if group_id is not None else now,
+            "event_at": message_date if staged and message_date is not None else now,
         }
-        for kind, message_id, revision, payload, group_id in events
+        for kind, message_id, revision, payload, group_id, message_date in events
     ]
     if not values:
         return
@@ -79,7 +87,33 @@ async def _enqueue_events(source_id, events) -> None:
             conditions = pending_album(source_id, group_id)
             # A newly discovered member must inherit the group's existing retry delay.
             ready_at = select(func.max(TelegramOutbox.available_at)).where(*conditions).scalar_subquery()
-            await session.execute(update(TelegramOutbox).where(*conditions).values(available_at=ready_at))
+            first_event = select(func.min(TelegramOutbox.event_at)).where(*conditions).scalar_subquery()
+            await session.execute(
+                update(TelegramOutbox).where(*conditions).values(available_at=ready_at, event_at=first_event)
+            )
+
+
+@asynccontextmanager
+async def unread_scan_lock():
+    """Fence staging and release across startup, scheduled scans and replicas."""
+    async with get_engine().connect() as connection:
+        acquired = await connection.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": UNREAD_SCAN_LOCK})
+        try:
+            await connection.commit()
+            yield acquired
+        finally:
+            if acquired:
+                await connection.invalidate()
+
+
+async def release_unread_scan():
+    ready_at = datetime.now(UTC) + ALBUM_WINDOW
+    async with AsyncSessionLocal() as session, session.begin():
+        await session.execute(
+            update(TelegramOutbox)
+            .where(TelegramOutbox.status == "staged")
+            .values(status="pending", available_at=func.greatest(TelegramOutbox.available_at, ready_at))
+        )
 
 
 async def cleanup_delivery_queue():

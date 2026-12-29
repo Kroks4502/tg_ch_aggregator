@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
@@ -33,12 +34,19 @@ def setup_scan(mocker, *dialogs):
     db.scalars = AsyncMock(return_value=Mock(all=Mock(return_value=[1, 2, 3])))
     client = Mock()
     client.iter_dialogs.return_value = stream(*dialogs)
-    return client, mocker.patch.object(unread, "enqueue_unread_batch"), mocker.patch.object(unread, "enqueue")
+    mocker.patch.object(unread, "unread_scan_lock", return_value=nullcontext(True))
+    release = mocker.patch.object(unread, "release_unread_scan")
+    return (
+        client,
+        mocker.patch.object(unread, "enqueue_unread_batch"),
+        mocker.patch.object(unread, "enqueue_unread_ack"),
+        release,
+    )
 
 
 async def test_unread_scan_keeps_albums_in_one_batch_and_restores_first_album(mocker):
     mocker.patch.object(unread, "UNREAD_BATCH_SIZE", 3)
-    client, enqueue_batch, enqueue = setup_scan(
+    client, enqueue_batch, enqueue, release = setup_scan(
         mocker, dialog(1, 2, 10, 8), dialog(2, 10, 11, 1), dialog(3, 1, 1, 0), dialog(4, 1, 2, 1)
     )
     first_album = [message(i, 100) for i in range(1, 5)]
@@ -67,12 +75,13 @@ async def test_unread_scan_keeps_albums_in_one_batch_and_restores_first_album(mo
         call(1, [tenth]),
         call(2, [other]),
     ]
-    assert enqueue.await_args_list == [call(1, "ack", deleted_ids=[10]), call(2, "ack", deleted_ids=[11])]
+    assert enqueue.await_args_list == [call(1, 10), call(2, 11)]
+    release.assert_awaited_once()
 
 
 async def test_unread_scan_commits_partial_batches_without_ack_if_read_fails(mocker):
     mocker.patch.object(unread, "UNREAD_BATCH_SIZE", 2)
-    client, enqueue_batch, enqueue = setup_scan(mocker, dialog(1, 0, 20, 20))
+    client, enqueue_batch, enqueue, release = setup_scan(mocker, dialog(1, 0, 20, 20))
 
     async def interrupted():
         for i in range(1, 5):
@@ -86,11 +95,12 @@ async def test_unread_scan_commits_partial_batches_without_ack_if_read_fails(moc
 
     assert [item.id for item in enqueue_batch.await_args.args[1]] == [1, 2]
     enqueue.assert_not_awaited()
+    release.assert_not_awaited()
 
 
 @pytest.mark.parametrize("outcome", ["recovered", "exhausted", "other_request"])
 async def test_unread_scan_retries_only_temporary_dialog_failure(mocker, outcome):
-    client, enqueue_batch, enqueue = setup_scan(mocker)
+    client, enqueue_batch, enqueue, release = setup_scan(mocker)
     unread_dialog = dialog(1, 0, 1, 1)
     request = (
         GetStateRequest()
@@ -121,7 +131,8 @@ async def test_unread_scan_retries_only_temporary_dialog_failure(mocker, outcome
     attempts = 1 if outcome == "other_request" else 2
     assert client.iter_dialogs.call_count == attempts
     assert enqueue_batch.await_args_list == [call(1, [post])] * attempts
-    assert enqueue.await_args_list == [call(1, "ack", deleted_ids=[1])] * attempts
+    assert enqueue.await_args_list == [call(1, 1)] * attempts
+    assert release.await_count == (1 if outcome == "recovered" else 0)
     if attempts == 1:
         sleep.assert_not_awaited()
     else:

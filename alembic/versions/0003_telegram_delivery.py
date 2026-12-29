@@ -22,12 +22,13 @@ def upgrade() -> None:
         sa.Column("kind", sa.String(12), nullable=False),
         sa.Column("status", sa.String(16), nullable=False, server_default="pending"),
         sa.Column("available_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("event_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("finished_at", sa.DateTime(timezone=True)),
         sa.Column("attempts", sa.Integer, nullable=False, server_default="0"),
         sa.Column("last_error", sa.String),
         sa.UniqueConstraint("source_id", "message_id", "kind", "revision", name="telegram_outbox_event_key"),
-        sa.CheckConstraint("status IN ('pending', 'running', 'sending', 'done', 'reconcile')"),
+        sa.CheckConstraint("status IN ('staged', 'pending', 'running', 'sending', 'done', 'reconcile')"),
     )
     op.create_index(
         "telegram_outbox_ready",
@@ -42,7 +43,7 @@ def upgrade() -> None:
         "telegram_outbox_pending_group",
         "telegram_outbox",
         ["source_id", "group_id", "id"],
-        postgresql_where=sa.text("kind = 'new' AND group_id IS NOT NULL AND status = 'pending'"),
+        postgresql_where=sa.text("kind = 'new' AND group_id IS NOT NULL AND status IN ('staged', 'pending')"),
     )
 
 

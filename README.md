@@ -143,7 +143,9 @@ Live Telegram events and the unread scan write to a single PostgreSQL table,
 `telegram_outbox`. It stores each event and its delivery state. The forwarding worker
 claims all pending parts of an album together and publishes, edits and deletes messages. The unread scan reads each
 dialog oldest first and writes batches of up to 100 messages, keeping each album
-together. It queues a read acknowledgement after saving that dialog's unread range.
+together. After a successful scan, PostgreSQL releases the batches for delivery
+in chronological order across sources. Read acknowledgements are staged with the
+corresponding dialog ranges.
 The worker acknowledges the range once its queued publications have finished or
 been durably set aside for reconciliation.
 
