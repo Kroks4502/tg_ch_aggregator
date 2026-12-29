@@ -26,6 +26,7 @@ from plugins.user.exceptions import (
 )
 from plugins.user.sources_monitoring.common import (
     add_header,
+    album_publication_lock,
     cut_long_message,
     get_filter_id_or_none,
     get_reply_to,
@@ -50,6 +51,7 @@ NEW = Operation.NEW
 
 log = logging.getLogger(__name__)
 _category_publication_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_albums_being_published: set[tuple[int, int]] = set()
 
 
 # Alias для обратной совместимости с тестами и processing_unread_messages_job
@@ -82,7 +84,26 @@ async def on_new_message(event, album_collector):
         await handle_new_messages(client, [message])
 
 
-async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C901
+async def handle_new_messages(client, source_messages: list) -> None:
+    first_message = source_messages[0]
+    if first_message.grouped_id is None:
+        await _publish_new_messages(client, source_messages)
+        return
+
+    album_key = (first_message.chat_id, first_message.grouped_id)
+    if album_key in _albums_being_published:
+        return
+
+    # Edits also use the lock, so a held lock alone does not identify a duplicate publication.
+    _albums_being_published.add(album_key)
+    try:
+        async with album_publication_lock(first_message):
+            await _publish_new_messages(client, source_messages)
+    finally:
+        _albums_being_published.remove(album_key)
+
+
+async def _publish_new_messages(client, source_messages: list) -> None:  # noqa: C901
     """
     Основная логика обработки нового сообщения (одиночного или альбома).
     Вызывается и из event handler'а, и из processing_unread_messages_job.

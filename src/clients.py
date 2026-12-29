@@ -71,6 +71,7 @@ def create_user_client() -> TelegramClient:
         None if IS_ONLY_BOT else str(TELETHON_SESSION_PATH),
         api_id=API_ID,
         api_hash=API_HASH,
+        raise_last_call_error=True,
     )
     return _user_client
 

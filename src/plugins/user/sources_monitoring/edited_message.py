@@ -19,6 +19,7 @@ from plugins.user.exceptions import (
 )
 from plugins.user.sources_monitoring.common import (
     add_header,
+    album_publication_lock,
     cut_long_message,
     get_filter_id_or_none,
     get_input_media_for_album,
@@ -47,7 +48,7 @@ async def edited_message(client, message) -> None:
     await _handle_edited_message(client, message)
 
 
-async def on_edited_message(event):
+async def on_edited_message(event, album_collector):
     """
     Telethon event handler для изменённых сообщений из источников.
     Регистрируется в main.py через client.add_event_handler.
@@ -56,8 +57,13 @@ async def on_edited_message(event):
         return
 
     message = event.message
-    client = event.client
-    await _handle_edited_message(client, message)
+    if message.grouped_id is None:
+        await _handle_edited_message(event.client, message)
+        return
+
+    await album_collector.wait_for_dispatch(message.chat_id, message.grouped_id)
+    async with album_publication_lock(message):
+        await _handle_edited_message(event.client, message)
 
 
 async def _handle_edited_message(client, message) -> None:  # noqa: C901

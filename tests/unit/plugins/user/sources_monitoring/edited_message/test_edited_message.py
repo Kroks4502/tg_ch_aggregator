@@ -1,12 +1,16 @@
+import asyncio
 import logging
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from _pytest.fixtures import FixtureRequest
 from _pytest.logging import LogCaptureFixture
 from pytest_mock import MockerFixture
 
-from plugins.user.sources_monitoring import edited_message
+from plugins.user.sources_monitoring import edited_message, new_message
+from plugins.user.utils.album_collector import AlbumCollector
+from scheduler.jobs import processing_unread_messages
 
 from .utils import (
     default_edited_message_log_asserts,
@@ -68,9 +72,6 @@ async def test_edited_message(
 
 @pytest.mark.parametrize("change", ["none", "caption", "entities", "media", "legacy", "rejected"])
 async def test_edit_compares_against_published_media(mocker, client, media_message, change):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     from telethon.errors import BadRequestError
 
     message = media_message
@@ -128,3 +129,76 @@ async def test_edit_compares_against_published_media(mocker, client, media_messa
         edit.reset_mock()
         await edited_message.edited_message(client, message)
         edit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phase", ["collecting", "publishing", "unread", "live_and_unread"])
+async def test_album_caption_edit_waits_for_publication_history(mocker, client, media_group_message, phase):
+    collector = AlbumCollector()
+    collector.TIMEOUT = 0
+    publication_started = asyncio.Event()
+    finish_publication = asyncio.Event()
+    original = media_group_message
+    original.message = "Original caption"
+    revision = SimpleNamespace(
+        id=original.id,
+        chat_id=original.chat_id,
+        grouped_id=original.grouped_id,
+        media=original.media,
+        message="Edited caption",
+        entities=[],
+        edit_date=None,
+    )
+    media = {"photo": {"id": 123}}
+    history = SimpleNamespace(
+        data={"first_message": {"category": {"text": original.message, "media": media}}},
+        category_message_rewritten=True,
+        category_id=20,
+        category_message_id=10,
+        category_media_group_id=42,
+    )
+    session = setup_get_history_obj(mocker, None)
+    setup_source(mocker)
+    setup_filtered(mocker, return_value=None)
+
+    async def publish(_client, _messages):
+        publication_started.set()
+        await finish_publication.wait()
+        session.scalar.return_value = history
+
+    publish_messages = mocker.patch.object(new_message, "_publish_new_messages", side_effect=publish)
+    mocker.patch.object(new_message, "is_monitored_filter", return_value=True)
+    mocker.patch.object(edited_message, "is_monitored_filter", return_value=True)
+    mocker.patch.object(edited_message, "cleanup_message")
+    mocker.patch.object(edited_message, "add_header")
+    mocker.patch.object(edited_message, "cut_long_message")
+    mocker.patch.object(edited_message, "tl_message_to_dict", return_value={"media": media, "text": revision.message})
+    edit = mocker.patch.object(edited_message, "edit_message_with_entities")
+
+    async with asyncio.TaskGroup() as tasks:
+        try:
+            if phase == "unread":
+                tasks.create_task(new_message.handle_new_messages(client, [original]))
+            else:
+                await new_message.on_new_message(SimpleNamespace(client=client, message=original), collector)
+            if phase != "collecting":
+                await asyncio.wait_for(publication_started.wait(), timeout=1)
+
+            tasks.create_task(
+                edited_message.on_edited_message(SimpleNamespace(client=client, message=revision), collector)
+            )
+            await asyncio.sleep(0)
+            await asyncio.wait_for(publication_started.wait(), timeout=1)
+            session.scalar.assert_not_awaited()
+
+            if phase == "live_and_unread":
+                mocker.patch.object(processing_unread_messages, "_get_unread_message_groups", return_value=[[original]])
+                await asyncio.wait_for(processing_unread_messages.processing_unread_messages_job(client), timeout=1)
+                session.scalar.assert_not_awaited()
+        finally:
+            finish_publication.set()
+
+    await collector.close()
+    publish_messages.assert_awaited_once_with(client, [original])
+    edit.assert_awaited_once_with(client, chat_id=20, msg_id=10, text=revision.message, entities=[], media=None)
+    session.commit.assert_awaited_once()
+    assert history.data["last_message_without_error"]["category"]["text"] == revision.message

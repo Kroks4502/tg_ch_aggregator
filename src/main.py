@@ -106,12 +106,15 @@ def _register_telethon_handlers(client, collector):
     async def on_new_update(event):
         await on_new_message(event, collector)
 
+    async def on_edited_update(event):
+        await on_edited_message(event, collector)
+
     async def on_service_update(update):
         if isinstance(update.message, types.MessageService):
             await on_service_message(client, update.message)
 
     client.add_event_handler(on_new_update, events.NewMessage())
-    client.add_event_handler(on_edited_message, events.MessageEdited())
+    client.add_event_handler(on_edited_update, events.MessageEdited())
     client.add_event_handler(on_deleted_messages, events.MessageDeleted())
     client.add_event_handler(
         on_service_update,
