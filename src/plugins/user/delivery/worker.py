@@ -273,9 +273,9 @@ async def _recover_interrupted_commands():
             delete(MessageHistory).where(
                 MessageHistory.category_message_id.is_(None),
                 MessageHistory.data[PENDING_PUBLICATION].as_boolean().is_(True),
-                MessageHistory.data[DELIVERY_COMMAND_ID].as_integer().in_(
-                    select(TelegramOutbox.id).where(TelegramOutbox.status == "running")
-                ),
+                MessageHistory.data[DELIVERY_COMMAND_ID]
+                .as_integer()
+                .in_(select(TelegramOutbox.id).where(TelegramOutbox.status == "running")),
             )
         )
         await session.execute(update(TelegramOutbox).where(TelegramOutbox.status == "running").values(status="pending"))
