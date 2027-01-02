@@ -603,3 +603,93 @@ async def test_outbox_owns_uncertainty_if_history_commit_fails_after_send(sessio
         forward_origin=MessageOriginChannel(date=now, chat=Chat(id=SOURCE_ID, type="channel"), message_id=10),
     )
     assert "требует сверки" in await check_post_waiting_input(forwarded, Menu("/o/:check_post/", user_id=42))
+
+
+async def test_already_published_album_after_outbox_ttl_is_done_without_reconciliation(sessions, route, mocker):
+    from sqlalchemy import update
+
+    from models import TelegramOutbox
+
+    now = datetime.now(UTC)
+    posts = [
+        types.Message(id=message_id, peer_id=SOURCE_PEER, date=now, message="Existing", grouped_id=123)
+        for message_id in (10, 11)
+    ]
+    async with sessions() as session:
+        session.add_all(
+            MessageHistory(
+                source_id=SOURCE_ID,
+                source_message_id=post.id,
+                source_media_group_id="123",
+                category_id=CATEGORY_ID,
+                category_message_id=post.id + 10,
+                category_media_group_id="456",
+                created_at=now - timedelta(days=10),
+                data={},
+            )
+            for post in posts
+        )
+        await session.commit()
+
+    await queue.enqueue_unread_batch(SOURCE_ID, posts)
+    await queue.release_unread_scan()
+    async with sessions() as session:
+        await session.execute(update(TelegramOutbox).values(available_at=now))
+        await session.commit()
+
+    publish = mocker.patch.object(worker, "handle_new_messages")
+    assert await worker.process_one(UserTelegramClient(None, 123, "test"))
+    publish.assert_not_awaited()
+    async with sessions() as session:
+        events = (await session.scalars(select(TelegramOutbox))).all()
+        assert len(events) == 2
+        assert all(event.status == "done" and event.last_error is None for event in events)
+        assert len((await session.scalars(select(MessageHistory))).all()) == 2
+
+
+async def test_edit_refreshes_expired_replacement_media_without_changing_caption(sessions, route, mocker):
+    from telethon.errors import FileReferenceExpiredError
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    async with sessions() as session:
+        session.add(
+            MessageHistory(
+                source_id=SOURCE_ID,
+                source_message_id=10,
+                category_id=CATEGORY_ID,
+                category_message_id=20,
+                category_message_rewritten=True,
+                created_at=now,
+                data={"first_message": {"category": {"text": "Old", "media": {"photo": {"id": 1}}}}},
+            )
+        )
+        await session.commit()
+
+    def photo_update(reference, caption):
+        return types.Message(
+            id=10,
+            peer_id=SOURCE_PEER,
+            date=now,
+            edit_date=now,
+            message=caption,
+            media=types.MessageMediaPhoto(photo=types.Photo(2, 1, reference, now, [], 1)),
+        )
+
+    client = UserTelegramClient(None, 123, "test")
+    mocker.patch.object(client, "get_input_entity", return_value=types.InputPeerChannel(2345678901, 1))
+    fetch = mocker.patch.object(client, "get_messages", return_value=[photo_update(b"fresh", "Later edit")])
+    requests = []
+
+    async def call(request, **kwargs):
+        requests.append(request)
+        if len(requests) == 1:
+            raise FileReferenceExpiredError(request=request)
+        return "updates"
+
+    mocker.patch.object(TelegramClient, "__call__", side_effect=call)
+    await queue.enqueue(SOURCE_ID, "edit", [photo_update(b"expired", "Queued caption")])
+    assert await worker.process_one(client)
+    fetch.assert_awaited_once_with(SOURCE_ID, ids=[10])
+    assert all(isinstance(request, EditMessageRequest) and request.id == 20 for request in requests)
+    assert [request.media.id.file_reference for request in requests] == [b"expired", b"fresh"]
+    assert all("Queued caption" in request.message and "Later edit" not in request.message for request in requests)

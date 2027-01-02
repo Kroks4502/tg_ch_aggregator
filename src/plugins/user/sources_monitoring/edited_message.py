@@ -32,6 +32,7 @@ from plugins.user.utils.telethon_helpers import (
     msg_entities,
     msg_has_media,
     msg_text,
+    retry_with_fresh_media,
     tl_message_to_dict,
 )
 
@@ -109,14 +110,21 @@ async def edited_message(client, message) -> None:  # noqa: C901
                 or (edited.get("entities") or [])
                 != (published.get("entities") or published.get("caption_entities") or [])
             ):
-                await edit_message_with_entities(
-                    client,
-                    chat_id=history_obj.category_id,
-                    msg_id=history_obj.category_message_id,
-                    text=text,
-                    entities=msg_entities(message) or [],
-                    media=get_input_media_for_album(message) if replace_media else None,
-                )
+
+                async def send_edit():
+                    await edit_message_with_entities(
+                        client,
+                        chat_id=history_obj.category_id,
+                        msg_id=history_obj.category_message_id,
+                        text=text,
+                        entities=msg_entities(message) or [],
+                        media=get_input_media_for_album(message) if replace_media else None,
+                    )
+
+                if replace_media:
+                    await retry_with_fresh_media(client, [message], send_edit)
+                else:
+                    await send_edit()
                 log.info(
                     "Source %s message %s updated in category %s",
                     message.chat_id,
@@ -144,7 +152,7 @@ async def edited_message(client, message) -> None:  # noqa: C901
             exc = MessageIdInvalidError(operation=EDIT, message=message, error=error)
         except telethon_errors.MessageTooLongError as error:
             exc = MessageTooLongError(operation=EDIT, message=message, error=error)
-        except telethon_errors.BadRequestError as error:
+        except (telethon_errors.BadRequestError, telethon_errors.FilerefUpgradeNeededError) as error:
             exc = MessageBadRequestError(operation=EDIT, message=message, error=error)
         except Exception as error:
             exc = MessageUnknownError(operation=EDIT, message=message, error=error)

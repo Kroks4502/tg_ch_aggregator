@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 import random as _random
+import re
+from functools import partial
 
 from telethon import errors as _tl_errors
 from telethon import utils as _tl_utils
@@ -142,7 +144,65 @@ class PublicationDeferred(asyncio.CancelledError):
         super().__init__(f"Telegram requested a {self.seconds}s wait")
 
 
+def is_expired_file_reference(error) -> bool:
+    return isinstance(error, (_tl_errors.FileReferenceExpiredError, _tl_errors.FilerefUpgradeNeededError)) or (
+        isinstance(error, _tl_errors.BadRequestError)
+        and re.fullmatch(r"FILE_REFERENCE(?:_\d+)?_EXPIRED", error.message or "") is not None
+    )
+
+
+def _reference_media(message):
+    if isinstance(message.media, _tl_types.MessageMediaPhoto):
+        return message.media.photo
+    if isinstance(message.media, _tl_types.MessageMediaDocument):
+        return message.media.document
+    return None
+
+
+async def retry_with_fresh_media(client, messages, operation):
+    try:
+        return await operation()
+    except (_tl_errors.BadRequestError, _tl_errors.FilerefUpgradeNeededError) as error:
+        if not is_expired_file_reference(error):
+            raise
+
+        references = {
+            message.id: item
+            for message in messages
+            if isinstance(item := _reference_media(message), (_tl_types.Photo, _tl_types.Document))
+        }
+        if not references:
+            raise
+        refreshed = await client.get_messages(messages[0].chat_id, ids=list(references))
+        fresh_items = {message.id: _reference_media(message) for message in refreshed if message is not None}
+        for message_id, item in references.items():
+            fresh = fresh_items.get(message_id)
+            if type(fresh) is not type(item) or fresh.id != item.id or not fresh.file_reference:
+                raise error
+        for message_id, item in references.items():
+            item.file_reference = fresh_items[message_id].file_reference
+
+    return await operation()
+
+
 async def copy_message(
+    client,
+    target_chat_id: int,
+    message,
+    *,
+    reply_to: _tl_types.InputReplyToMessage | None = None,
+    disable_notification: bool = False,
+) -> object:
+    return await retry_with_fresh_media(
+        client,
+        [message],
+        partial(
+            _copy_message, client, target_chat_id, message, reply_to=reply_to, disable_notification=disable_notification
+        ),
+    )
+
+
+async def _copy_message(
     client,
     target_chat_id: int,
     message,
@@ -179,7 +239,9 @@ async def copy_message(
 
         try:
             result = await client(request)
-        except _tl_errors.BadRequestError:
+        except _tl_errors.BadRequestError as error:
+            if is_expired_file_reference(error):
+                raise
             # Telegram can reject quotes after the parent was rewritten.
             if reply_to.quote_text:
                 request.reply_to.quote_text = None
@@ -187,8 +249,9 @@ async def copy_message(
                 request.reply_to.quote_offset = None
                 try:
                     result = await client(request)
-                except _tl_errors.BadRequestError:
-                    pass
+                except _tl_errors.BadRequestError as error:
+                    if is_expired_file_reference(error):
+                        raise
                 else:
                     return client._get_response_message(request, result, peer)
         else:
@@ -269,6 +332,20 @@ def _get_album_input_media(message):
 
 
 async def send_album_with_entities(
+    client,
+    target_chat_id: int,
+    messages: list,
+    *,
+    disable_notification: bool = False,
+) -> list:
+    return await retry_with_fresh_media(
+        client,
+        messages,
+        partial(_send_album_with_entities, client, target_chat_id, messages, disable_notification=disable_notification),
+    )
+
+
+async def _send_album_with_entities(
     client,
     target_chat_id: int,
     messages: list,

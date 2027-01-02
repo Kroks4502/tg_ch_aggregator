@@ -88,7 +88,7 @@ class DeliveryAttempt:
                 raise PublicationDeferred(max(item.seconds for item in error.exceptions)) from error
             self.uncertain = True
             raise
-        except errors.BadRequestError:
+        except (errors.BadRequestError, errors.FilerefUpgradeNeededError):
             self.sending = False
             raise
         except Exception:
@@ -253,10 +253,6 @@ async def _dispatch(client, command, events):
             await delete_message(client, command.source_id, events[0].message_id)
         return True
 
-    if kind == "new" and events[0].group_id is not None:
-        await _ensure_album_can_be_published(command.source_id, events[0].group_id)
-
-    messages = [_restore_message(event.payload, client) for event in events]
     if kind == "edit":
         if not history:
             return datetime.now(UTC) - command.created_at >= ORPHAN_EDIT_RETENTION
@@ -266,7 +262,7 @@ async def _dispatch(client, command, events):
             and not history[0].data.get("first_message", {}).get("exception")
         ):
             return datetime.now(UTC) - command.created_at >= ORPHAN_EDIT_RETENTION
-        message = messages[0]
+        message = _restore_message(events[0].payload, client)
         if history[0].edited_at is None or (
             message.edit_date is not None and message.edit_date >= history[0].edited_at
         ):
@@ -282,9 +278,13 @@ async def _dispatch(client, command, events):
         or item.deleted_at is not None
         or item.data.get("first_message", {}).get("exception")
     }
-    if remaining := [message for message in messages if message.id not in handled]:
-        await _wait_for_uncertain_original(events)
-        await handle_new_messages(client, remaining)
+    remaining = [event for event in events if event.message_id not in handled]
+    if not remaining:
+        return True
+    if events[0].group_id is not None:
+        await _ensure_album_can_be_published(command.source_id, events[0].group_id)
+    await _wait_for_uncertain_original(remaining)
+    await handle_new_messages(client, [_restore_message(event.payload, client) for event in remaining])
     return True
 
 

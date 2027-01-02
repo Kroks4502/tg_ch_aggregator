@@ -138,7 +138,7 @@ async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C
             )
     except telethon_errors.MessageTooLongError as error:
         exc = MessageTooLongError(operation=NEW, message=first_msg, error=error)
-    except telethon_errors.BadRequestError as error:
+    except (telethon_errors.BadRequestError, telethon_errors.FilerefUpgradeNeededError) as error:
         exc = MessageBadRequestError(operation=NEW, message=first_msg, error=error)
     if exc:
         for record in history.values():
