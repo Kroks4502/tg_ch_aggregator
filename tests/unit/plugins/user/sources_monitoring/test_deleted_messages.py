@@ -9,16 +9,6 @@ from models import MessageHistory
 from plugins.user.sources_monitoring import deleted_messages as deletion
 
 
-@pytest.mark.parametrize("chat_id", [None, -10002])
-async def test_delete_ignores_events_outside_active_sources(mocker, chat_id):
-    mocker.patch.object(deletion, "_get_active_source_ids", return_value={-10001})
-    session_factory = mocker.patch.object(deletion, "AsyncSessionLocal")
-
-    await deletion.on_deleted_messages(SimpleNamespace(chat_id=chat_id, deleted_ids=[5]))
-
-    session_factory.assert_not_called()
-
-
 @pytest.mark.parametrize(
     "category_message_id, telegram_error, error_name",
     [
@@ -37,9 +27,8 @@ async def test_delete_updates_history_according_to_outcome(mocker, category_mess
     db.scalar = AsyncMock(return_value=history)
     db.add = Mock()
     client = SimpleNamespace(delete_messages=AsyncMock(side_effect=telegram_error))
-    mocker.patch.object(deletion, "_get_active_source_ids", return_value={-10001})
 
-    await deletion.on_deleted_messages(SimpleNamespace(chat_id=-10001, deleted_ids=[5], client=client))
+    await deletion.delete_message(client, -10001, 5)
 
     assert history.deleted_at is not None
     assert PENDING_PUBLICATION not in history.data

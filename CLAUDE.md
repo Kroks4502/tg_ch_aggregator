@@ -10,7 +10,7 @@ Python 3.14, aiogram для бота, Telethon для userbot, SQLAlchemy и asy
 
 - [src/main.py](src/main.py) запускает polling бота, регистрирует обработчики Telethon и управляет завершением фоновых задач. [src/clients.py](src/clients.py) создаёт клиентов.
 - [Обработчики бота](src/plugins/bot/handlers/) используют [CallbackQueryRouter](src/plugins/bot/router.py) с декораторами `.page`, `.wait_input` и `.command`. Меню и кнопки находятся в [menu.py](src/plugins/bot/menu.py) и [buttons.py](src/plugins/bot/buttons.py).
-- [Обработчики источников](src/plugins/user/sources_monitoring/) обрабатывают новые, отредактированные и удалённые сообщения. [AlbumCollector](src/plugins/user/utils/album_collector.py) собирает части альбома перед обработкой. [telethon_helpers.py](src/plugins/user/utils/telethon_helpers.py) содержит операции копирования, пересылки и редактирования.
+- [Обработчики источников](src/plugins/user/sources_monitoring/) обрабатывают новые, отредактированные и удалённые сообщения. [telethon_helpers.py](src/plugins/user/utils/telethon_helpers.py) содержит операции копирования, пересылки и редактирования.
 - [src/db.py](src/db.py) предоставляет асинхронные сессии, [src/models.py](src/models.py) описывает схему, [alembic/versions/](alembic/versions/) содержит миграции. Изменение схемы оформляй новой ревизией Alembic.
 - [src/scheduler/run.py](src/scheduler/run.py) запускает фоновые задачи, включая обработку непрочитанных сообщений. Правила уведомлений находятся в [src/alerts/](src/alerts/).
 

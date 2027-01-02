@@ -1,6 +1,4 @@
-import asyncio
 import logging
-from weakref import WeakValueDictionary
 
 from sqlalchemy import and_, or_, select
 from telethon import errors as telethon_errors
@@ -14,31 +12,24 @@ from models import MessageHistory, Source
 from plugins.user.exceptions import (
     MessageBadRequestError,
     MessageBaseError,
-    MessageBlockedByIdError,
-    MessageBlockedByMediaGroupError,
     MessageCleanedFullyError,
     MessageFilteredError,
     MessageForwardsRestrictedError,
     MessageIdInvalidError,
     MessageRepeatedError,
     MessageTooLongError,
-    MessageUnknownError,
 )
 from plugins.user.sources_monitoring.common import (
     add_header,
-    album_publication_lock,
     cut_long_message,
     get_filter_id_or_none,
     get_reply_to,
     is_media_message_with_caption,
-    is_monitored_filter,
-    set_blocking,
 )
 from plugins.user.types import Operation
 from plugins.user.utils.cleanup import cleanup_message
 from plugins.user.utils.dump import dump_message
 from plugins.user.utils.telethon_helpers import (
-    PublicationWaitInterrupted,
     copy_message,
     forward_messages,
     get_fwd_origin,
@@ -50,64 +41,10 @@ from plugins.user.utils.telethon_helpers import (
 NEW = Operation.NEW
 
 log = logging.getLogger(__name__)
-_category_publication_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
-_albums_being_published: set[tuple[int, int]] = set()
 
 
-# Alias для обратной совместимости с тестами и processing_unread_messages_job
-async def new_message(client, message) -> None:
-    """Wrapper: обработать одиночное сообщение (совместимость с тестами)."""
-    await handle_new_messages(client, [message])
-
-
-async def on_new_message(event, album_collector):
-    """
-    Telethon event handler для новых сообщений из источников.
-    Регистрируется в main.py через client.add_event_handler.
-    """
-    if not await is_monitored_filter(event):
-        return
-
-    message = event.message
-    client = event.client
-    log.info("Live Telegram update: source=%s message=%s album=%s", message.chat_id, message.id, message.grouped_id)
-
-    # Медиа-группы собираются буфером, одиночные — сразу
-    if message.grouped_id is not None:
-        await album_collector.add(
-            chat_id=message.chat_id,
-            grouped_id=message.grouped_id,
-            message=message,
-            callback=lambda msgs: handle_new_messages(client, msgs),
-        )
-    else:
-        await handle_new_messages(client, [message])
-
-
-async def handle_new_messages(client, source_messages: list) -> None:
-    first_message = source_messages[0]
-    if first_message.grouped_id is None:
-        await _publish_new_messages(client, source_messages)
-        return
-
-    album_key = (first_message.chat_id, first_message.grouped_id)
-    if album_key in _albums_being_published:
-        return
-
-    # Edits also use the lock, so a held lock alone does not identify a duplicate publication.
-    _albums_being_published.add(album_key)
-    try:
-        async with album_publication_lock(first_message):
-            await _publish_new_messages(client, source_messages)
-    finally:
-        _albums_being_published.remove(album_key)
-
-
-async def _publish_new_messages(client, source_messages: list) -> None:  # noqa: C901
-    """
-    Основная логика обработки нового сообщения (одиночного или альбома).
-    Вызывается и из event handler'а, и из processing_unread_messages_job.
-    """
+async def handle_new_messages(client, source_messages: list) -> None:  # noqa: C901
+    """Publish the single message or complete album claimed by the delivery worker."""
     first_msg = source_messages[0]
     is_album = len(source_messages) > 1
 
@@ -120,21 +57,11 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
     for msg in source_messages:
         dump_message(message=msg, operation=NEW)
 
-    blocked = None
     source = None
     history: dict[int, MessageHistory] = {}
     published = []
     exc = None
-    reserved = False
-    finished = False
-    rate_limited = False
     try:
-        blocked = set_blocking(
-            operation=NEW,
-            message=first_msg,
-            block_value=first_msg.grouped_id or first_msg.id,
-        )
-
         async with AsyncSessionLocal() as session:
             source = await session.get(Source, first_msg.chat_id)
 
@@ -166,35 +93,23 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
         if filtered:
             raise MessageFilteredError(operation=NEW, message=first_msg)
 
-        for history_obj in history.values():
-            history_obj.data = {**history_obj.data, PENDING_PUBLICATION: True}
-        try:
-            await _save_history(history.values())
-        except BaseException:
-            # A lost commit response may have left the reservation in PostgreSQL.
-            history.clear()
-            raise
-        reserved = True
-
-        # Concurrent Telegram sends can interleave the message IDs of separate albums.
-        async with _category_publication_locks.setdefault(source.category_id, asyncio.Lock()):
-            if not is_album:
-                category_messages = [await new_one_message(client, first_msg, source)]
-                log.info(
-                    "Source %s message %s published to category %s",
-                    first_msg.chat_id,
-                    first_msg.id,
-                    source.category_id,
-                )
-            else:
-                category_messages = await new_media_group_messages(client, source_messages, source)
-                log.info(
-                    "Source %s album %s published to category %s (%d messages)",
-                    first_msg.chat_id,
-                    first_msg.grouped_id,
-                    source.category_id,
-                    len(source_messages),
-                )
+        if not is_album:
+            category_messages = [await new_one_message(client, first_msg, source)]
+            log.info(
+                "Source %s message %s published to category %s",
+                first_msg.chat_id,
+                first_msg.id,
+                source.category_id,
+            )
+        else:
+            category_messages = await new_media_group_messages(client, source_messages, source)
+            log.info(
+                "Source %s album %s published to category %s (%d messages)",
+                first_msg.chat_id,
+                first_msg.grouped_id,
+                source.category_id,
+                len(source_messages),
+            )
 
         for src_msg, cat_msg in zip(source_messages, category_messages):
             if cat_msg is None:
@@ -210,19 +125,6 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
 
             published.append(cat_msg)
 
-        finished = len(published) == len(source_messages)
-    except _PublicationPendingError:
-        history.clear()
-        log.warning("Publication needs reconciliation for source %s message %s", first_msg.chat_id, first_msg.id)
-        return
-    except (MessageBlockedByIdError, MessageBlockedByMediaGroupError):
-        return
-    except PublicationWaitInterrupted:
-        rate_limited = True
-        raise
-    except telethon_errors.FloodWaitError as error:
-        rate_limited = True
-        log.warning("Telegram rate limited source %s message %s: %s", first_msg.chat_id, first_msg.id, error)
     except MessageBaseError as e:
         exc = e
     except telethon_errors.MessageIdInvalidError as error:
@@ -236,43 +138,15 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
             )
     except telethon_errors.MessageTooLongError as error:
         exc = MessageTooLongError(operation=NEW, message=first_msg, error=error)
-    except telethon_errors.BadRequestError as error:
+    except (telethon_errors.BadRequestError, telethon_errors.FilerefUpgradeNeededError) as error:
         exc = MessageBadRequestError(operation=NEW, message=first_msg, error=error)
-    except Exception as error:
-        if not history:
-            raise
-        exc = MessageUnknownError(operation=NEW, message=first_msg, error=error)
-    finally:
-        known_failure = exc is not None and not isinstance(exc, MessageUnknownError)
-        for history_obj in history.values():
-            data = history_obj.data.copy()
-            if history_obj.category_message_id is not None or known_failure or rate_limited:
-                data.pop(PENDING_PUBLICATION, None)
-            if exc:
-                data["first_message"] = {**data["first_message"], "exception": exc.to_dict()}
-            history_obj.data = data
+    if exc:
+        for record in history.values():
+            record.data["first_message"]["exception"] = exc.to_dict()
+        await _save_history(history.values())
+        return
 
-        try:
-            if history:
-                await _save_history(history.values())
-        except Exception:
-            log.exception("Could not finalize publication history for %s/%s", first_msg.chat_id, first_msg.id)
-            raise
-        finally:
-            if blocked is not None:
-                blocked.remove(value=first_msg.grouped_id or first_msg.id)
-
-        if reserved and not (finished or known_failure or rate_limited):
-            log.error("Publication needs reconciliation for source %s message %s", first_msg.chat_id, first_msg.id)
-
-        if finished or known_failure:
-            try:
-                await client.send_read_acknowledge(
-                    first_msg.chat_id,
-                    max_id=max(m.id for m in source_messages),
-                )
-            except Exception:
-                log.exception("Could not acknowledge source %s message %s", first_msg.chat_id, first_msg.id)
+    await _save_history(record for record in history.values() if record.category_message_id is not None)
 
     for message in published:
         try:
@@ -280,8 +154,15 @@ async def _publish_new_messages(client, source_messages: list) -> None:  # noqa:
         except Exception:
             log.exception("Could not evaluate regex alerts for message %s", message.id)
 
+    if len(published) != len(source_messages):
+        raise PublicationOutcomeUnknownError("Telegram did not identify every published message")
 
-class _PublicationPendingError(Exception):
+
+class PublicationDependencyPendingError(RuntimeError):
+    pass
+
+
+class PublicationOutcomeUnknownError(RuntimeError):
     pass
 
 
@@ -331,7 +212,7 @@ async def get_repeated_history_id_or_none(message) -> int | None:
         return None
     history_id, publication_pending = row
     if publication_pending:
-        raise _PublicationPendingError
+        raise PublicationDependencyPendingError("An earlier publication requires reconciliation")
     return history_id
 
 

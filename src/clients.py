@@ -1,6 +1,9 @@
 import logging
 from asyncio import sleep
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from time import monotonic
+from typing import Any
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
@@ -8,12 +11,40 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.methods import GetUpdates
 from telethon import TelegramClient
+from telethon.tl.functions import channels, messages
 
 from settings import API_HASH, API_ID, BOT_TOKEN, IS_ONLY_BOT, SESSIONS_DIR, TELETHON_SESSION_PATH
 
 _user_client: TelegramClient | None = None
 userbot_me_id: int | None = None
 logger = logging.getLogger(__name__)
+defer_telegram_flood_wait: ContextVar[bool] = ContextVar("defer_telegram_flood_wait", default=False)
+delivery_mutation: ContextVar[Callable[..., Awaitable[Any]] | None] = ContextVar("delivery_mutation", default=None)
+_DELIVERY_REQUESTS = (
+    messages.SendMessageRequest,
+    messages.SendMediaRequest,
+    messages.SendMultiMediaRequest,
+    messages.ForwardMessagesRequest,
+    messages.EditMessageRequest,
+    messages.DeleteMessagesRequest,
+    channels.DeleteMessagesRequest,
+)
+
+
+class UserTelegramClient(TelegramClient):
+    @TelegramClient.flood_sleep_threshold.getter
+    def flood_sleep_threshold(self):
+        if defer_telegram_flood_wait.get():
+            return 0
+        return super().flood_sleep_threshold
+
+    async def __call__(self, request, ordered=False, flood_sleep_threshold=None):
+        call = super().__call__
+        mutation = delivery_mutation.get()
+        requests = request if isinstance(request, (list, tuple)) else (request,)
+        if mutation is not None and any(isinstance(item, _DELIVERY_REQUESTS) for item in requests):
+            return await mutation(call, request, ordered=ordered, flood_sleep_threshold=flood_sleep_threshold)
+        return await call(request, ordered=ordered, flood_sleep_threshold=flood_sleep_threshold)
 
 
 def create_bot() -> Bot:
@@ -67,7 +98,7 @@ def create_user_client() -> TelegramClient:
     global _user_client
     if not IS_ONLY_BOT:
         SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-    _user_client = TelegramClient(
+    _user_client = UserTelegramClient(
         None if IS_ONLY_BOT else str(TELETHON_SESSION_PATH),
         api_id=API_ID,
         api_hash=API_HASH,

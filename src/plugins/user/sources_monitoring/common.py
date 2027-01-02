@@ -2,9 +2,7 @@
 Общие утилиты для обработки сообщений из источников (Telethon).
 """
 
-import asyncio
 import logging
-from weakref import WeakValueDictionary
 
 from async_lru import alru_cache
 from sqlalchemy import select
@@ -12,13 +10,8 @@ from telethon.tl.types import InputReplyToMessage, MessageMediaDocument, Message
 
 from db import AsyncSessionLocal
 from models import MessageHistory, Source
-from plugins.user.exceptions import (
-    MessageBlockedByIdError,
-    MessageBlockedByMediaGroupError,
-    MessageMediaWithoutCaptionError,
-)
+from plugins.user.exceptions import MessageMediaWithoutCaptionError
 from plugins.user.types import Operation
-from plugins.user.utils.chats_locks import ChatsLocks, MessagesLocks
 from plugins.user.utils.inspector import FilterInspector
 from plugins.user.utils.rewriter.footer import LINK_TEXT, FooterController
 from plugins.user.utils.rewriter.header import (
@@ -34,38 +27,11 @@ from plugins.user.utils.telethon_helpers import (
     msg_entities,
     msg_has_media,
     msg_text,
-    retry_publication_on_flood_wait,
 )
 from plugins.user.utils.text_length import tg_len
 from settings import TELEGRAM_MAX_CAPTION_LENGTH, TELEGRAM_MAX_TEXT_LENGTH
 
-blocking_messages = ChatsLocks("all")
-_album_publication_locks: WeakValueDictionary[tuple[int, int], asyncio.Lock] = WeakValueDictionary()
-
 log = logging.getLogger(__name__)
-
-
-def album_publication_lock(message) -> asyncio.Lock:
-    return _album_publication_locks.setdefault((message.chat_id, message.grouped_id), asyncio.Lock())
-
-
-def set_blocking(operation: Operation, message, block_value: int) -> MessagesLocks:
-    """
-    Установить блокировку для сущности.
-
-    :param operation: Производимая операция (для исключения).
-    :param message: Сообщение источника.
-    :param block_value: ID для блокировки (message.id или message.grouped_id).
-    :raise MessageBlockedByMediaGroupError: Сообщение заблокировано в составе медиагруппы.
-    :raise MessageBlockedByIdError: Сообщение заблокировано по ID.
-    """
-    blocked = blocking_messages.get(key=message.chat_id)
-    if blocked.contains(key=message.grouped_id):
-        raise MessageBlockedByMediaGroupError(operation=operation, message=message, blocked=blocked)
-    if blocked.contains(key=message.id):
-        raise MessageBlockedByIdError(operation=operation, message=message, blocked=blocked)
-    blocked.add(value=block_value)
-    return blocked
 
 
 async def get_filter_id_or_none(message, source_id: int) -> int | None:
@@ -209,7 +175,7 @@ async def get_reply_to(client, message, category_id: int) -> InputReplyToMessage
             )
 
     try:
-        reply_peer = None if mapped_id else await retry_publication_on_flood_wait(client.get_input_entity, source_peer)
+        reply_peer = None if mapped_id else await client.get_input_entity(source_peer)
     except ValueError:
         return None
 

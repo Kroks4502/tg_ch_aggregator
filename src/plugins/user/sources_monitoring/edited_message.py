@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from sqlalchemy import select, text
@@ -19,12 +20,9 @@ from plugins.user.exceptions import (
 )
 from plugins.user.sources_monitoring.common import (
     add_header,
-    album_publication_lock,
     cut_long_message,
     get_filter_id_or_none,
     get_input_media_for_album,
-    is_monitored_filter,
-    set_blocking,
 )
 from plugins.user.types import Operation
 from plugins.user.utils.cleanup import cleanup_message
@@ -34,6 +32,7 @@ from plugins.user.utils.telethon_helpers import (
     msg_entities,
     msg_has_media,
     msg_text,
+    retry_with_fresh_media,
     tl_message_to_dict,
 )
 
@@ -42,53 +41,24 @@ EDIT = Operation.EDIT
 log = logging.getLogger(__name__)
 
 
-# Alias для обратной совместимости с тестами
-async def edited_message(client, message) -> None:
-    """Wrapper: обработать изменённое сообщение (совместимость с тестами)."""
-    await _handle_edited_message(client, message)
-
-
-async def on_edited_message(event, album_collector):
-    """
-    Telethon event handler для изменённых сообщений из источников.
-    Регистрируется в main.py через client.add_event_handler.
-    """
-    if not await is_monitored_filter(event):
-        return
-
-    message = event.message
-    if message.grouped_id is None:
-        await _handle_edited_message(event.client, message)
-        return
-
-    await album_collector.wait_for_dispatch(message.chat_id, message.grouped_id)
-    async with album_publication_lock(message):
-        await _handle_edited_message(event.client, message)
-
-
-async def _handle_edited_message(client, message) -> None:  # noqa: C901
+async def edited_message(client, message) -> None:  # noqa: C901
     """Основная логика обработки изменённого сообщения."""
     log.debug("Source %s edited message %s", message.chat_id, message.id)
     dump_message(message=message, operation=EDIT)
 
-    blocked = None
     history_obj = None
     history_data = {}
     exc = None
 
     async with AsyncSessionLocal() as session:
         try:
-            blocked = set_blocking(
-                operation=EDIT,
-                message=message,
-                block_value=message.id,
-            )
-
             history_obj = await session.scalar(
-                select(MessageHistory).where(
+                select(MessageHistory)
+                .where(
                     MessageHistory.source_id == message.chat_id,
                     MessageHistory.source_message_id == message.id,
                 )
+                .order_by(MessageHistory.category_message_id.is_(None), MessageHistory.id.desc())
             )
 
             if not history_obj:
@@ -140,14 +110,21 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
                 or (edited.get("entities") or [])
                 != (published.get("entities") or published.get("caption_entities") or [])
             ):
-                await edit_message_with_entities(
-                    client,
-                    chat_id=history_obj.category_id,
-                    msg_id=history_obj.category_message_id,
-                    text=text,
-                    entities=msg_entities(message) or [],
-                    media=get_input_media_for_album(message) if replace_media else None,
-                )
+
+                async def send_edit():
+                    await edit_message_with_entities(
+                        client,
+                        chat_id=history_obj.category_id,
+                        msg_id=history_obj.category_message_id,
+                        text=text,
+                        entities=msg_entities(message) or [],
+                        media=get_input_media_for_album(message) if replace_media else None,
+                    )
+
+                if replace_media:
+                    await retry_with_fresh_media(client, [message], send_edit)
+                else:
+                    await send_edit()
                 log.info(
                     "Source %s message %s updated in category %s",
                     message.chat_id,
@@ -164,6 +141,9 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
                 "media": edited.get("media") if replace_media else published.get("media"),
             }
 
+        except (asyncio.CancelledError, telethon_errors.FloodWaitError):
+            history_obj = None
+            raise
         except MessageBaseError as e:
             exc = e
         except telethon_errors.MessageNotModifiedError as error:
@@ -172,14 +152,11 @@ async def _handle_edited_message(client, message) -> None:  # noqa: C901
             exc = MessageIdInvalidError(operation=EDIT, message=message, error=error)
         except telethon_errors.MessageTooLongError as error:
             exc = MessageTooLongError(operation=EDIT, message=message, error=error)
-        except telethon_errors.BadRequestError as error:
+        except (telethon_errors.BadRequestError, telethon_errors.FilerefUpgradeNeededError) as error:
             exc = MessageBadRequestError(operation=EDIT, message=message, error=error)
         except Exception as error:
             exc = MessageUnknownError(operation=EDIT, message=message, error=error)
         finally:
-            if blocked:
-                blocked.remove(value=message.id)
-
             if history_obj:
                 if exc:
                     history_data["exception"] = exc.to_dict()

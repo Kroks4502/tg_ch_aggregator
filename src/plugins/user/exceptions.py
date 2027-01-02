@@ -1,7 +1,6 @@
 import logging
 
 from plugins.user.types import Operation
-from plugins.user.utils.chats_locks import MessagesLocks
 from settings import APP_START_DATETIME
 
 
@@ -55,29 +54,6 @@ class MessageBaseError(UserBaseError):
 
     def __str__(self):
         return self.text
-
-
-class MessageBlockedByMediaGroupError(MessageBaseError):
-    """Сообщение было ранее заблокировано по message.grouped_id."""
-
-    end_tmpl = "album {media_group_id} is already locked {blocked}"
-
-    def __init__(self, operation: Operation, message, blocked: MessagesLocks):
-        super().__init__(
-            operation=operation,
-            message=message,
-            media_group_id=message.grouped_id,
-            blocked=blocked,
-        )
-
-
-class MessageBlockedByIdError(MessageBaseError):
-    """Сообщение было ранее заблокировано по message.id."""
-
-    end_tmpl = "message is already locked {blocked}"
-
-    def __init__(self, operation: Operation, message, blocked: MessagesLocks):
-        super().__init__(operation=operation, message=message, blocked=blocked)
 
 
 class MessageNotFoundOnHistoryError(MessageBaseError):

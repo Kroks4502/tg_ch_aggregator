@@ -1,10 +1,10 @@
+import asyncio
 import datetime as dt
 import logging
 import types as builtin_types
 
 from sqlalchemy import select
 from telethon import errors as telethon_errors
-from telethon.events import MessageDeleted
 
 from common.db_json_fields import PENDING_PUBLICATION
 from db import AsyncSessionLocal
@@ -16,7 +16,6 @@ from plugins.user.exceptions import (
     MessageNotOnCategoryError,
     MessageUnknownError,
 )
-from plugins.user.sources_monitoring.common import _get_active_source_ids
 from plugins.user.types import Operation
 from plugins.user.utils.dump import dump_message
 
@@ -25,27 +24,7 @@ DELETE = Operation.DELETE
 log = logging.getLogger(__name__)
 
 
-async def on_deleted_messages(event: MessageDeleted.Event):
-    """
-    Telethon event handler для удалённых сообщений.
-
-    Телеграм не отдаёт содержимое удалённых сообщений — только IDs.
-    Поэтому в event.deleted_ids находятся только message_id.
-    event.chat_id может быть None если канал неизвестен userbot'у.
-    """
-    if not event.chat_id:
-        return
-
-    source_ids = await _get_active_source_ids()
-    if event.chat_id not in source_ids:
-        return
-
-    client = event.client
-    for msg_id in event.deleted_ids:
-        await _handle_deleted_message(client, event.chat_id, msg_id)
-
-
-async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
+async def delete_message(client, chat_id: int, msg_id: int) -> None:
     """Обработать одно удалённое сообщение."""
     log.debug("Source %s deleted message %s", chat_id, msg_id)
 
@@ -66,10 +45,12 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
 
     async with AsyncSessionLocal() as session:
         history_obj = await session.scalar(
-            select(MessageHistory).where(
+            select(MessageHistory)
+            .where(
                 MessageHistory.source_id == chat_id,
                 MessageHistory.source_message_id == msg_id,
             )
+            .order_by(MessageHistory.category_message_id.is_(None), MessageHistory.id.desc())
         )
 
         try:
@@ -94,6 +75,9 @@ async def _handle_deleted_message(client, chat_id: int, msg_id: int) -> None:
                 chat_id,
                 msg_id,
             )
+        except (asyncio.CancelledError, telethon_errors.FloodWaitError):
+            history_obj = None
+            raise
         except MessageBaseError as e:
             exc = e
         except telethon_errors.BadRequestError as error:

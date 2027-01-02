@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 import random as _random
+import re
+from functools import partial
 
 from telethon import errors as _tl_errors
 from telethon import utils as _tl_utils
@@ -134,24 +136,73 @@ def get_fwd_from_name(message) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-class PublicationWaitInterrupted(asyncio.CancelledError):
-    """Publication was cancelled while waiting after an explicit Telegram rejection."""
+class PublicationDeferred(asyncio.CancelledError):
+    """A durable sender will retry after Telegram explicitly rejected the request."""
+
+    def __init__(self, seconds: int):
+        self.seconds = max(1, seconds)
+        super().__init__(f"Telegram requested a {self.seconds}s wait")
 
 
-async def retry_publication_on_flood_wait(operation, *args, **kwargs):
-    while True:
-        try:
-            return await operation(*args, **kwargs)
-        except _tl_errors.FloodWaitError as error:
-            delay = max(1, error.seconds)
-            log.warning("Telegram rate limited publication. Retrying in %s seconds", delay)
-            try:
-                await asyncio.sleep(delay)
-            except asyncio.CancelledError as cancellation:
-                raise PublicationWaitInterrupted from cancellation
+def is_expired_file_reference(error) -> bool:
+    return isinstance(error, (_tl_errors.FileReferenceExpiredError, _tl_errors.FilerefUpgradeNeededError)) or (
+        isinstance(error, _tl_errors.BadRequestError)
+        and re.fullmatch(r"FILE_REFERENCE(?:_\d+)?_EXPIRED", error.message or "") is not None
+    )
+
+
+def _reference_media(message):
+    if isinstance(message.media, _tl_types.MessageMediaPhoto):
+        return message.media.photo
+    if isinstance(message.media, _tl_types.MessageMediaDocument):
+        return message.media.document
+    return None
+
+
+async def retry_with_fresh_media(client, messages, operation):
+    try:
+        return await operation()
+    except (_tl_errors.BadRequestError, _tl_errors.FilerefUpgradeNeededError) as error:
+        if not is_expired_file_reference(error):
+            raise
+
+        references = {
+            message.id: item
+            for message in messages
+            if isinstance(item := _reference_media(message), (_tl_types.Photo, _tl_types.Document))
+        }
+        if not references:
+            raise
+        refreshed = await client.get_messages(messages[0].chat_id, ids=list(references))
+        fresh_items = {message.id: _reference_media(message) for message in refreshed if message is not None}
+        for message_id, item in references.items():
+            fresh = fresh_items.get(message_id)
+            if type(fresh) is not type(item) or fresh.id != item.id or not fresh.file_reference:
+                raise error
+        for message_id, item in references.items():
+            item.file_reference = fresh_items[message_id].file_reference
+
+    return await operation()
 
 
 async def copy_message(
+    client,
+    target_chat_id: int,
+    message,
+    *,
+    reply_to: _tl_types.InputReplyToMessage | None = None,
+    disable_notification: bool = False,
+) -> object:
+    return await retry_with_fresh_media(
+        client,
+        [message],
+        partial(
+            _copy_message, client, target_chat_id, message, reply_to=reply_to, disable_notification=disable_notification
+        ),
+    )
+
+
+async def _copy_message(
     client,
     target_chat_id: int,
     message,
@@ -173,7 +224,7 @@ async def copy_message(
     :return: Отправленное сообщение Telethon.
     """
     if reply_to is not None:
-        peer = await retry_publication_on_flood_wait(client.get_input_entity, target_chat_id)
+        peer = await client.get_input_entity(target_chat_id)
         fields = dict(
             peer=peer,
             message=msg_text(message) or "",
@@ -187,25 +238,27 @@ async def copy_message(
             request = SendMessageRequest(no_webpage=True, **fields)
 
         try:
-            result = await retry_publication_on_flood_wait(client, request)
-        except _tl_errors.BadRequestError:
+            result = await client(request)
+        except _tl_errors.BadRequestError as error:
+            if is_expired_file_reference(error):
+                raise
             # Telegram can reject quotes after the parent was rewritten.
             if reply_to.quote_text:
                 request.reply_to.quote_text = None
                 request.reply_to.quote_entities = None
                 request.reply_to.quote_offset = None
                 try:
-                    result = await retry_publication_on_flood_wait(client, request)
-                except _tl_errors.BadRequestError:
-                    pass
+                    result = await client(request)
+                except _tl_errors.BadRequestError as error:
+                    if is_expired_file_reference(error):
+                        raise
                 else:
                     return client._get_response_message(request, result, peer)
         else:
             return client._get_response_message(request, result, peer)
 
     if not msg_has_media(message):
-        return await retry_publication_on_flood_wait(
-            client.send_message,
+        return await client.send_message(
             entity=target_chat_id,
             message=msg_text(message) or "",
             formatting_entities=msg_entities(message) or [],
@@ -214,8 +267,7 @@ async def copy_message(
             silent=disable_notification,
         )
 
-    return await retry_publication_on_flood_wait(
-        client.send_file,
+    return await client.send_file(
         entity=target_chat_id,
         file=message.media,
         caption=msg_text(message),
@@ -238,8 +290,7 @@ async def forward_messages(
 
     :return: Список пересланных сообщений Telethon.
     """
-    return await retry_publication_on_flood_wait(
-        client.forward_messages,
+    return await client.forward_messages(
         entity=target_chat_id,
         messages=message_ids,
         from_peer=source_chat_id,
@@ -287,6 +338,20 @@ async def send_album_with_entities(
     *,
     disable_notification: bool = False,
 ) -> list:
+    return await retry_with_fresh_media(
+        client,
+        messages,
+        partial(_send_album_with_entities, client, target_chat_id, messages, disable_notification=disable_notification),
+    )
+
+
+async def _send_album_with_entities(
+    client,
+    target_chat_id: int,
+    messages: list,
+    *,
+    disable_notification: bool = False,
+) -> list:
     """
     Отправить медиа-группу с сохранением entities (caption_entities) для каждого сообщения.
 
@@ -298,7 +363,7 @@ async def send_album_with_entities(
     :param disable_notification: True — без звука.
     :return: Список отправленных сообщений Telethon.
     """
-    peer = await retry_publication_on_flood_wait(client.get_input_entity, target_chat_id)
+    peer = await client.get_input_entity(target_chat_id)
 
     multi_media = [
         _InputSingleMedia(
@@ -315,7 +380,7 @@ async def send_album_with_entities(
         multi_media=multi_media,
         silent=disable_notification,
     )
-    result = await retry_publication_on_flood_wait(client, request)
+    result = await client(request)
 
     random_ids = [item.random_id for item in multi_media]
     return client._get_response_message(random_ids, result, peer)

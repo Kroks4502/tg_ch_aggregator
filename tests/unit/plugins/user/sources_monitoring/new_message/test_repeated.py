@@ -5,8 +5,7 @@ import pytest
 from _pytest.logging import LogCaptureFixture
 from pytest_mock import MockerFixture
 
-from plugins.user.sources_monitoring.common import blocking_messages
-from plugins.user.sources_monitoring.new_message import new_message
+from plugins.user.sources_monitoring.new_message import handle_new_messages
 from plugins.user.types import Operation
 
 from .utils import (
@@ -39,7 +38,7 @@ async def test_repeated_message(
     mock_history_save = setup_history_save(mocker)
 
     ###
-    await new_message(client=client, message=message)
+    await handle_new_messages(client, [message])
     ###
 
     history = mock_history_save.call_args.args[0]
@@ -58,8 +57,6 @@ async def test_repeated_message(
     assert len(history.data) == 1
 
     mock_history_save.assert_called_once()
-
-    assert len(blocking_messages.get(key=message.chat.id)) == 0
 
     assert "Source 0 posted message 0, message is already published to the category." in caplog.text
     default_new_message_log_asserts(caplog=caplog)
