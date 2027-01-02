@@ -134,29 +134,12 @@ def get_fwd_from_name(message) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-class PublicationWaitInterrupted(asyncio.CancelledError):
-    """Publication was cancelled while waiting after an explicit Telegram rejection."""
-
-
-class PublicationDeferred(PublicationWaitInterrupted):
+class PublicationDeferred(asyncio.CancelledError):
     """A durable sender will retry after Telegram explicitly rejected the request."""
 
     def __init__(self, seconds: int):
         self.seconds = max(1, seconds)
         super().__init__(f"Telegram requested a {self.seconds}s wait")
-
-
-async def retry_publication_on_flood_wait(operation, *args, **kwargs):
-    while True:
-        try:
-            return await operation(*args, **kwargs)
-        except _tl_errors.FloodWaitError as error:
-            delay = max(1, error.seconds)
-            log.warning("Telegram rate limited publication. Retrying in %s seconds", delay)
-            try:
-                await asyncio.sleep(delay)
-            except asyncio.CancelledError as cancellation:
-                raise PublicationWaitInterrupted from cancellation
 
 
 async def copy_message(
@@ -181,7 +164,7 @@ async def copy_message(
     :return: Отправленное сообщение Telethon.
     """
     if reply_to is not None:
-        peer = await retry_publication_on_flood_wait(client.get_input_entity, target_chat_id)
+        peer = await client.get_input_entity(target_chat_id)
         fields = dict(
             peer=peer,
             message=msg_text(message) or "",
@@ -195,7 +178,7 @@ async def copy_message(
             request = SendMessageRequest(no_webpage=True, **fields)
 
         try:
-            result = await retry_publication_on_flood_wait(client, request)
+            result = await client(request)
         except _tl_errors.BadRequestError:
             # Telegram can reject quotes after the parent was rewritten.
             if reply_to.quote_text:
@@ -203,7 +186,7 @@ async def copy_message(
                 request.reply_to.quote_entities = None
                 request.reply_to.quote_offset = None
                 try:
-                    result = await retry_publication_on_flood_wait(client, request)
+                    result = await client(request)
                 except _tl_errors.BadRequestError:
                     pass
                 else:
@@ -212,8 +195,7 @@ async def copy_message(
             return client._get_response_message(request, result, peer)
 
     if not msg_has_media(message):
-        return await retry_publication_on_flood_wait(
-            client.send_message,
+        return await client.send_message(
             entity=target_chat_id,
             message=msg_text(message) or "",
             formatting_entities=msg_entities(message) or [],
@@ -222,8 +204,7 @@ async def copy_message(
             silent=disable_notification,
         )
 
-    return await retry_publication_on_flood_wait(
-        client.send_file,
+    return await client.send_file(
         entity=target_chat_id,
         file=message.media,
         caption=msg_text(message),
@@ -246,8 +227,7 @@ async def forward_messages(
 
     :return: Список пересланных сообщений Telethon.
     """
-    return await retry_publication_on_flood_wait(
-        client.forward_messages,
+    return await client.forward_messages(
         entity=target_chat_id,
         messages=message_ids,
         from_peer=source_chat_id,
@@ -306,7 +286,7 @@ async def send_album_with_entities(
     :param disable_notification: True — без звука.
     :return: Список отправленных сообщений Telethon.
     """
-    peer = await retry_publication_on_flood_wait(client.get_input_entity, target_chat_id)
+    peer = await client.get_input_entity(target_chat_id)
 
     multi_media = [
         _InputSingleMedia(
@@ -323,7 +303,7 @@ async def send_album_with_entities(
         multi_media=multi_media,
         silent=disable_notification,
     )
-    result = await retry_publication_on_flood_wait(client, request)
+    result = await client(request)
 
     random_ids = [item.random_id for item in multi_media]
     return client._get_response_message(random_ids, result, peer)

@@ -6,41 +6,41 @@ from hashlib import sha256
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from telethon.types import MessageService
 
 from db import AsyncSessionLocal, get_engine
 from models import TelegramOutbox
+from plugins.user.utils.telethon_helpers import get_fwd_origin
 
 ALBUM_WINDOW = timedelta(seconds=1)
 DELIVERY_RETENTION = timedelta(days=7)
 ORPHAN_EDIT_RETENTION = timedelta(days=1)
 UNREAD_SCAN_LOCK = 905417553
+READY_STATES = ("pending", "waiting_origin")
+UNCLAIMED_STATES = ("staged", *READY_STATES)
 
 
 async def enqueue(source_id: int, kind: str, messages=(), *, deleted_ids=()) -> None:
     if kind in {"delete", "ack"}:
-        events = ((kind, message_id, "", None, None, None) for message_id in deleted_ids)
+        events = ((kind, message_id, "", None, None, None, (None, None)) for message_id in deleted_ids)
     else:
         events = (_message_event(kind, message) for message in messages)
     await _enqueue_events(source_id, events)
 
 
 async def enqueue_unread_batch(source_id: int, messages: list) -> None:
-    events = (
-        _message_event("service" if isinstance(message, MessageService) else "new", message) for message in messages
-    )
-    await _enqueue_events(source_id, events, staged=True)
+    await _enqueue_events(source_id, (_message_event("new", message) for message in messages), staged=True)
 
 
 async def enqueue_unread_ack(source_id: int, message_id: int) -> None:
-    await _enqueue_events(source_id, [("ack", message_id, "", None, None, None)], staged=True)
+    await _enqueue_events(source_id, [("ack", message_id, "", None, None, None, (None, None))], staged=True)
 
 
 def _message_event(kind, message):
     payload = bytes(message)
     revision = sha256(payload).hexdigest() if kind == "edit" else ""
     group_id = getattr(message, "grouped_id", None) if kind == "new" else None
-    return kind, message.id, revision, payload, group_id, message.date
+    origin = get_fwd_origin(message) if kind == "new" else None
+    return kind, message.id, revision, payload, group_id, message.date, origin or (None, None)
 
 
 async def lock_source(session, source_id: int):
@@ -52,7 +52,7 @@ def pending_album(source_id, group_id):
         TelegramOutbox.source_id == source_id,
         TelegramOutbox.group_id == group_id,
         TelegramOutbox.kind == "new",
-        TelegramOutbox.status.in_(("staged", "pending")),
+        TelegramOutbox.status.in_(UNCLAIMED_STATES),
     )
 
 
@@ -63,6 +63,8 @@ async def _enqueue_events(source_id, events, *, staged=False) -> None:
             "source_id": source_id,
             "kind": kind,
             "message_id": message_id,
+            "original_source_id": origin[0],
+            "original_message_id": origin[1],
             "revision": revision,
             "payload": payload,
             "group_id": group_id,
@@ -70,7 +72,7 @@ async def _enqueue_events(source_id, events, *, staged=False) -> None:
             "available_at": now + ALBUM_WINDOW if group_id is not None else now,
             "event_at": message_date if staged and message_date is not None else now,
         }
-        for kind, message_id, revision, payload, group_id, message_date in events
+        for kind, message_id, revision, payload, group_id, message_date, origin in events
     ]
     if not values:
         return

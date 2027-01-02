@@ -9,19 +9,20 @@ from aiogram.types import Chat, Message, MessageOriginChannel
 from alembic.config import Config
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from telethon import types
-from telethon.tl.functions.messages import EditMessageRequest
+from telethon import TelegramClient, events, types
+from telethon.tl.functions.messages import EditMessageRequest, SendMessageRequest
 
 import db
 from alembic import command
+from clients import UserTelegramClient
 from common.db_json_fields import PENDING_PUBLICATION, DBJsonFieldEncoder
 from filter_types import FilterType
 from models import Category, Filter, MessageHistory, Source
 from plugins.bot.handlers.option.check_post import check_post_waiting_input
 from plugins.bot.menu import Menu
-from plugins.user.sources_monitoring import deleted_messages, edited_message, new_message
+from main import _register_telethon_handlers
+from plugins.user.delivery import queue, worker
 from plugins.user.sources_monitoring.common import invalidate_active_source_cache
-from plugins.user.utils.album_collector import AlbumCollector
 
 SOURCE_ID = -1001234567890
 CATEGORY_ID = -1002345678901
@@ -73,20 +74,16 @@ async def route(sessions):
         await session.commit()
 
 
-async def receive(client, message):
-    collector = AlbumCollector()
-    try:
-        await new_message.on_new_message(
-            SimpleNamespace(chat_id=message.chat_id, message=message, client=client),
-            collector,
-        )
-    finally:
-        await collector.close()
+async def receive(client, event_type, **fields):
+    handlers = [handler for handler, builder in client.list_event_handlers() if type(builder) is event_type]
+    assert len(handlers) == 1
+    await handlers[0](SimpleNamespace(**fields))
+    return await worker.process_one(client)
 
 
-async def test_forward_edit_and_delete_persist_history(sessions, route):
+async def test_forward_edit_and_delete_persist_history(sessions, route, mocker):
     category_input = types.InputPeerChannel(2345678901, 1)
-    now = datetime.now(UTC)
+    now = datetime.now(UTC).replace(microsecond=0)
     forwarded = Message(
         message_id=1,
         date=now,
@@ -95,9 +92,14 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
     )
     menu = Menu("/o/:check_post/", user_id=42)
 
-    client = AsyncMock()
-    client.get_input_entity.return_value = category_input
-    client.send_message.return_value = types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
+    client = UserTelegramClient(None, 123, "test")
+    _register_telethon_handlers(client)
+    mocker.patch.object(client, "get_input_entity", return_value=category_input)
+    send = mocker.patch.object(
+        client, "send_message", return_value=types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
+    )
+    edit = mocker.patch.object(TelegramClient, "__call__", autospec=True)
+    remove = mocker.patch.object(client, "delete_messages")
     message = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
 
     async def read_history():
@@ -105,9 +107,9 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
             result = await session.scalars(select(MessageHistory))
             return result.one()
 
-    await receive(client, message)
-    client.send_message.assert_awaited_once()
-    assert client.send_message.call_args.kwargs["entity"] == CATEGORY_ID
+    assert await receive(client, events.NewMessage, chat_id=SOURCE_ID, message=message)
+    send.assert_awaited_once()
+    assert send.call_args.kwargs["entity"] == CATEGORY_ID
     history = await read_history()
     assert (history.source_id, history.source_message_id) == (SOURCE_ID, 10)
     assert (history.category_id, history.category_message_id) == (CATEGORY_ID, 20)
@@ -118,10 +120,8 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
 
     updated_at = now + timedelta(seconds=1)
     update = types.Message(id=10, peer_id=SOURCE_PEER, date=now, edit_date=updated_at, message="Updated")
-    await edited_message.on_edited_message(
-        SimpleNamespace(chat_id=SOURCE_ID, message=update, client=client), AlbumCollector()
-    )
-    request = client.await_args.args[0]
+    assert await receive(client, events.MessageEdited, chat_id=SOURCE_ID, message=update)
+    request = edit.await_args.args[1]
     assert isinstance(request, EditMessageRequest)
     assert (request.peer, request.id) == (category_input, 20)
     assert "Updated" in request.message
@@ -129,8 +129,8 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
     assert history.edited_at == updated_at
     assert "Updated" in history.data["last_message_without_error"]["category"]["text"]
 
-    await deleted_messages.on_deleted_messages(SimpleNamespace(chat_id=SOURCE_ID, deleted_ids=[10], client=client))
-    client.delete_messages.assert_awaited_once_with(entity=CATEGORY_ID, message_ids=20)
+    assert await receive(client, events.MessageDeleted, chat_id=SOURCE_ID, deleted_ids=[10])
+    remove.assert_awaited_once_with(entity=CATEGORY_ID, message_ids=20)
     history = await read_history()
     assert history.category_message_id is None
     assert history.deleted_at is not None
@@ -139,19 +139,26 @@ async def test_forward_edit_and_delete_persist_history(sessions, route):
     assert "удалён в источнике" in await check_post_waiting_input(forwarded, menu)
 
 
-async def test_filtered_and_unmonitored_posts_are_not_published(sessions, route):
+async def test_filtered_and_unmonitored_posts_are_not_published(sessions, route, mocker):
     async with sessions() as session:
         rule = Filter(source_id=SOURCE_ID, pattern="blocked", type=FilterType.TEXT.value)
         session.add(rule)
         await session.commit()
 
     now = datetime.now(UTC)
-    client = AsyncMock()
-    await receive(client, types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="blocked content"))
-    await receive(client, types.Message(id=21, peer_id=CATEGORY_PEER, date=now, message="unmonitored"))
-
-    client.send_message.assert_not_awaited()
-    client.send_read_acknowledge.assert_awaited_once_with(SOURCE_ID, max_id=11)
+    client = UserTelegramClient(None, 123, "test")
+    _register_telethon_handlers(client)
+    send = mocker.patch.object(client, "send_message")
+    ack = mocker.patch.object(client, "send_read_acknowledge")
+    filtered = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="blocked content")
+    unmonitored = types.Message(id=21, peer_id=CATEGORY_PEER, date=now, message="unmonitored")
+    assert await receive(client, events.NewMessage, chat_id=SOURCE_ID, message=filtered)
+    assert not await receive(client, events.NewMessage, chat_id=CATEGORY_ID, message=unmonitored)
+    send.assert_not_awaited()
+    ack.assert_not_awaited()
+    await queue.enqueue(SOURCE_ID, "ack", deleted_ids=[11])
+    assert await worker.process_one(client)
+    ack.assert_awaited_once_with(SOURCE_ID, max_id=11)
     async with sessions() as session:
         history = (await session.scalars(select(MessageHistory))).one()
         assert history.source_message_id == 11
@@ -161,13 +168,11 @@ async def test_filtered_and_unmonitored_posts_are_not_published(sessions, route)
 
 
 async def test_durable_delivery_deduplicates_and_processes_a_full_message_lifecycle(sessions, route, mocker):
-    from telethon import TelegramClient
 
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
-    client = TelegramClient(None, 123, "test")
+    client = UserTelegramClient(None, 123, "test")
     mocker.patch.object(client, "get_input_entity", return_value=types.InputPeerChannel(2345678901, 1))
     send = mocker.patch.object(
         client, "send_message", return_value=types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
@@ -232,7 +237,6 @@ async def test_durable_delivery_deduplicates_and_processes_a_full_message_lifecy
 
 async def test_live_and_unread_album_parts_share_one_delivery_batch(sessions, route):
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
@@ -285,7 +289,6 @@ async def test_live_and_unread_album_parts_share_one_delivery_batch(sessions, ro
 @pytest.mark.parametrize("first_delivery", ["done", "reconcile"])
 async def test_part_arriving_after_album_claim_is_kept_for_reconciliation(sessions, route, mocker, first_delivery):
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="First", grouped_id=123)
@@ -316,7 +319,6 @@ async def test_part_arriving_after_album_claim_is_kept_for_reconciliation(sessio
 
 async def test_ack_waits_for_pending_publication_but_can_pass_reconciliation(sessions, route):
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     message = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
@@ -343,16 +345,19 @@ async def test_ack_waits_for_pending_publication_but_can_pass_reconciliation(ses
 
 
 async def test_flood_wait_reschedules_publication_without_duplicate_history(sessions, route, mocker):
-    from telethon import TelegramClient
     from telethon.errors import FloodWaitError
 
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
-    client = TelegramClient(None, 123, "test")
+    client = UserTelegramClient(None, 123, "test")
     sent = types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
-    send = mocker.patch.object(client, "send_message", side_effect=[FloodWaitError(request=None, capture=90), sent])
+
+    async def send_message(**kwargs):
+        return await client(SendMessageRequest(peer=types.InputPeerChannel(2345678901, 1), message=kwargs["message"]))
+
+    mocker.patch.object(client, "send_message", side_effect=send_message)
+    send = mocker.patch.object(TelegramClient, "__call__", side_effect=[FloodWaitError(request=None, capture=90), sent])
     message = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
     await queue.enqueue(SOURCE_ID, "new", [message])
     assert await worker.process_one(client)
@@ -374,7 +379,6 @@ async def test_flood_wait_reschedules_publication_without_duplicate_history(sess
 
 
 async def test_delete_records_filtered_message_without_a_destination(sessions, route):
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     async with sessions() as session:
@@ -405,7 +409,6 @@ async def test_unread_scan_releases_all_sources_in_chronological_order(sessions,
     from sqlalchemy import update
 
     from models import TelegramOutbox
-    from plugins.user.delivery import queue, worker
 
     now = datetime.now(UTC)
     other_peer = types.PeerChannel(1234567891)
@@ -435,3 +438,168 @@ async def test_unread_scan_releases_all_sources_in_chronological_order(sessions,
         await worker._set_command(command, "done")
     command, _ = await worker._claim_command()
     assert command.kind == "ack"
+
+
+async def test_queued_album_caption_edit_waits_for_publication(sessions, route, mocker):
+    from sqlalchemy import update
+
+    from models import TelegramOutbox
+    from plugins.user.sources_monitoring import new_message
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    media = types.MessageMediaPhoto(photo=types.PhotoEmpty(123))
+    first = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original caption", grouped_id=42, media=media)
+    second = types.Message(id=11, peer_id=SOURCE_PEER, date=now, message="", grouped_id=42, media=media)
+    revision = types.Message(
+        id=10,
+        peer_id=SOURCE_PEER,
+        date=now,
+        edit_date=now + timedelta(seconds=1),
+        message="Edited caption",
+        grouped_id=42,
+        media=media,
+    )
+    destination = [
+        types.Message(id=20 + index, peer_id=CATEGORY_PEER, date=now, message=post.message, grouped_id=84, media=media)
+        for index, post in enumerate((first, second))
+    ]
+    send_album = mocker.patch.object(new_message, "send_album_with_entities", return_value=destination)
+    edit_rpc = mocker.patch.object(TelegramClient, "__call__", autospec=True)
+    client = UserTelegramClient(None, 123, "test")
+    mocker.patch.object(client, "get_input_entity", return_value=types.InputPeerChannel(2345678901, 1))
+
+    await queue.enqueue(SOURCE_ID, "edit", [revision])
+    assert await worker.process_one(client)
+    edit_rpc.assert_not_awaited()
+
+    await queue.enqueue(SOURCE_ID, "new", [first])
+    await queue.enqueue_unread_batch(SOURCE_ID, [first, second])
+    await queue.release_unread_scan()
+    async with sessions() as session:
+        await session.execute(update(TelegramOutbox).where(TelegramOutbox.kind == "new").values(available_at=now))
+        await session.commit()
+
+    assert await worker.process_one(client)
+    send_album.assert_awaited_once()
+    assert [post.id for post in send_album.await_args.kwargs["messages"]] == [10, 11]
+    edit_rpc.assert_not_awaited()
+
+    async with sessions() as session:
+        await session.execute(update(TelegramOutbox).where(TelegramOutbox.kind == "edit").values(available_at=now))
+        await session.commit()
+
+    assert await worker.process_one(client)
+    request = edit_rpc.await_args.args[1]
+    assert isinstance(request, EditMessageRequest)
+    assert request.id == 20
+    assert "Edited caption" in request.message
+    async with sessions() as session:
+        history = (await session.scalars(select(MessageHistory).order_by(MessageHistory.source_message_id))).all()
+        assert [row.category_message_id for row in history] == [20, 21]
+        assert history[0].edited_at == revision.edit_date
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_repost_waits_for_original_reconciliation(sessions, route, mocker, legacy):
+    from models import TelegramOutbox
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    origin_peer = types.PeerChannel(1234567891)
+    origin_id = SOURCE_ID - 1
+    original = types.Message(id=10, peer_id=origin_peer, date=now, message="Original")
+    async with sessions() as session:
+        session.add(Source(id=origin_id, title="Other source", category_id=CATEGORY_ID))
+        if legacy:
+            session.add(
+                MessageHistory(
+                    source_id=origin_id,
+                    source_message_id=10,
+                    category_id=CATEGORY_ID,
+                    created_at=now,
+                    data={PENDING_PUBLICATION: True},
+                )
+            )
+        await session.commit()
+
+    if not legacy:
+        await queue.enqueue(origin_id, "new", [original])
+        claimed, _ = await worker._claim_command()
+        await worker._set_command(claimed, "sending")
+        await worker._recover_interrupted_commands()
+
+    repost = types.Message(
+        id=11,
+        peer_id=SOURCE_PEER,
+        date=now,
+        message="Repost",
+        fwd_from=types.MessageFwdHeader(date=now, from_id=origin_peer, channel_post=10),
+    )
+    await queue.enqueue(SOURCE_ID, "new", [repost])
+    client = UserTelegramClient(None, 123, "test")
+    send = mocker.patch.object(client, "send_message")
+    assert await worker.process_one(client)
+    send.assert_not_awaited()
+
+    async with sessions() as session:
+        event = await session.scalar(select(TelegramOutbox).where(TelegramOutbox.source_id == SOURCE_ID))
+        assert event.status == "waiting_origin"
+        assert await session.scalar(select(MessageHistory).where(MessageHistory.source_id == SOURCE_ID)) is None
+        event.available_at = now
+        if legacy:
+            original_history = (await session.scalars(select(MessageHistory))).one()
+            original_history.data = {}
+        else:
+            original_event = await session.get(TelegramOutbox, claimed.id)
+            original_event.status = "done"
+            original_event.finished_at = now
+            original_history = MessageHistory(
+                source_id=origin_id, source_message_id=10, category_id=CATEGORY_ID, created_at=now, data={}
+            )
+            session.add(original_history)
+        original_history.category_message_id = 50
+        await session.commit()
+        original_history_id = original_history.id
+
+    assert await worker.process_one(client)
+    send.assert_not_awaited()
+    async with sessions() as session:
+        event = await session.scalar(select(TelegramOutbox).where(TelegramOutbox.source_id == SOURCE_ID))
+        history = await session.scalar(select(MessageHistory).where(MessageHistory.source_id == SOURCE_ID))
+        assert event.status == "done"
+        assert history.repeat_history_id == original_history_id
+
+
+async def test_outbox_owns_uncertainty_if_history_commit_fails_after_send(sessions, route, mocker):
+    from models import TelegramOutbox
+    from plugins.user.sources_monitoring import new_message
+
+    now = datetime.now(UTC)
+    client = UserTelegramClient(None, 123, "test")
+    destination = types.InputPeerChannel(2345678901, 1)
+    sent = types.Message(id=20, peer_id=CATEGORY_PEER, date=now, message="Original")
+    transport = mocker.patch.object(TelegramClient, "__call__", return_value=sent)
+
+    async def send_message(**kwargs):
+        async with sessions() as session:
+            assert (await session.scalars(select(MessageHistory))).all() == []
+        return await client(SendMessageRequest(peer=destination, message=kwargs["message"]))
+
+    mocker.patch.object(client, "send_message", side_effect=send_message)
+    mocker.patch.object(new_message, "_save_history", side_effect=RuntimeError("history commit failed"))
+    post = types.Message(id=10, peer_id=SOURCE_PEER, date=now, message="Original")
+    await queue.enqueue(SOURCE_ID, "new", [post])
+    assert await worker.process_one(client)
+    await worker._recover_interrupted_commands()
+    assert not await worker.process_one(client)
+    transport.assert_awaited_once()
+    async with sessions() as session:
+        assert (await session.scalars(select(MessageHistory))).all() == []
+        assert (await session.scalars(select(TelegramOutbox.status))).one() == "reconcile"
+
+    forwarded = Message(
+        message_id=1,
+        date=now,
+        chat=Chat(id=42, type="private"),
+        forward_origin=MessageOriginChannel(date=now, chat=Chat(id=SOURCE_ID, type="channel"), message_id=10),
+    )
+    assert "требует сверки" in await check_post_waiting_input(forwarded, Menu("/o/:check_post/", user_id=42))

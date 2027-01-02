@@ -130,6 +130,8 @@ class TelegramOutbox(Base):
     source_id: Mapped[int] = mapped_column(BigInteger)
     group_id: Mapped[int | None] = mapped_column(BigInteger)
     message_id: Mapped[int] = mapped_column(BigInteger)
+    original_source_id: Mapped[int | None] = mapped_column(BigInteger)
+    original_message_id: Mapped[int | None] = mapped_column(BigInteger)
     revision: Mapped[str] = mapped_column(String(80))
     payload: Mapped[bytes | None] = mapped_column(LargeBinary)
     kind: Mapped[str] = mapped_column(String(12))

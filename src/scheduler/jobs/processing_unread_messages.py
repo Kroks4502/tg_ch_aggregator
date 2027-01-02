@@ -5,6 +5,7 @@ from random import uniform
 from sqlalchemy import select
 from telethon.errors import ServerError, TimedOutError
 from telethon.tl.functions.messages import GetDialogsRequest
+from telethon.types import MessageService
 
 from db import AsyncSessionLocal
 from models import Source
@@ -47,11 +48,13 @@ async def _enqueue_unread_dialog(client, dialog):
     batch = []
     max_id = None
     async for group in _iter_unread_groups(client, dialog):
+        max_id = group[-1].id
+        if isinstance(group[0], MessageService):
+            continue
         if batch and len(batch) + len(group) > UNREAD_BATCH_SIZE:
             await enqueue_unread_batch(dialog.id, batch)
             batch = []
         batch.extend(group)
-        max_id = group[-1].id
 
     if batch:
         await enqueue_unread_batch(dialog.id, batch)

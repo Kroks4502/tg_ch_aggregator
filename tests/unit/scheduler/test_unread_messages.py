@@ -70,9 +70,8 @@ async def test_unread_scan_keeps_albums_in_one_batch_and_restores_first_album(mo
     ]
     assert enqueue_batch.await_args_list == [
         call(1, first_album),
-        call(1, [fifth, service]),
-        call(1, [*second_album, ninth]),
-        call(1, [tenth]),
+        call(1, [fifth, *second_album]),
+        call(1, [ninth, tenth]),
         call(2, [other]),
     ]
     assert enqueue.await_args_list == [call(1, 10), call(2, 11)]
@@ -138,3 +137,17 @@ async def test_unread_scan_retries_only_temporary_dialog_failure(mocker, outcome
     else:
         sleep.assert_awaited_once()
         assert 30 <= sleep.await_args.args[0] <= 60
+
+
+async def test_unread_scan_acknowledges_service_only_dialog_without_enqueuing_delivery(mocker):
+    client, enqueue_batch, enqueue, release = setup_scan(mocker, dialog(1, 0, 6, 1))
+    service = MessageService(
+        id=6, peer_id=PeerChannel(1), date=datetime(2026, 1, 1, tzinfo=UTC), action=MessageActionPinMessage()
+    )
+    client.iter_messages.return_value = stream(service)
+
+    await unread.processing_unread_messages_job(client)
+
+    enqueue_batch.assert_not_awaited()
+    enqueue.assert_awaited_once_with(1, 6)
+    release.assert_awaited_once()

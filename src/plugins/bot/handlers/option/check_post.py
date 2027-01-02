@@ -4,7 +4,7 @@ from sqlalchemy import and_, or_, select
 from common.db_json_fields import PENDING_PUBLICATION
 from common.links import get_message_link
 from db import AsyncSessionLocal
-from models import MessageHistory
+from models import MessageHistory, TelegramOutbox
 from plugins.bot import router
 from plugins.bot.constants.text import DIALOG
 from plugins.bot.menu import Menu
@@ -30,7 +30,28 @@ async def check_post_waiting_input(message: Message, menu: Menu) -> str:
             .limit(1)
         )
 
+        needs_reconciliation = False
+        if history is None:
+            queued = (
+                select(TelegramOutbox.id)
+                .where(
+                    TelegramOutbox.kind == "new",
+                    TelegramOutbox.status.in_(("sending", "reconcile")),
+                    or_(
+                        and_(TelegramOutbox.source_id == chat_id, TelegramOutbox.message_id == message_id),
+                        and_(
+                            TelegramOutbox.original_source_id == chat_id,
+                            TelegramOutbox.original_message_id == message_id,
+                        ),
+                    ),
+                )
+                .exists()
+            )
+            needs_reconciliation = await session.scalar(select(queued))
+
     post = f"[Пост]({get_message_link(chat_id, message_id)})"
+    if needs_reconciliation:
+        return f"⚠ Публикация {post} требует сверки."
     if history is None:
         return f"❌ {post} отсутствует в истории."
     if history.deleted_at is not None:

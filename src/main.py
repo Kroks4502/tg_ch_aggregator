@@ -97,7 +97,7 @@ async def _run_userbot(client, bot):
 
 
 def _register_telethon_handlers(client):
-    from telethon import events, types, utils
+    from telethon import events
 
     from plugins.user.delivery.queue import enqueue
     from plugins.user.sources_monitoring.common import _get_active_source_ids, is_monitored_filter
@@ -114,19 +114,9 @@ def _register_telethon_handlers(client):
         if event.chat_id in await _get_active_source_ids():
             await enqueue(event.chat_id, "delete", deleted_ids=event.deleted_ids)
 
-    async def on_service_update(update):
-        if isinstance(update.message, types.MessageService):
-            chat_id = utils.get_peer_id(update.message.peer_id)
-            if chat_id in await _get_active_source_ids():
-                await enqueue(chat_id, "service", [update.message])
-
     client.add_event_handler(on_new_update, events.NewMessage())
     client.add_event_handler(on_edited_update, events.MessageEdited())
     client.add_event_handler(on_deleted_update, events.MessageDeleted())
-    client.add_event_handler(
-        on_service_update,
-        events.Raw(types=(types.UpdateNewMessage, types.UpdateNewChannelMessage)),
-    )
 
 
 def register_notifiers(bot):

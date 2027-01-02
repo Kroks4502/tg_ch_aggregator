@@ -152,6 +152,9 @@ been durably set aside for reconciliation.
 The worker resumes commands interrupted before sending. If it stops after starting
 a Telegram mutation, the command moves to `reconcile` for manual verification.
 Additional parts of an album already processed are also held for reconciliation.
+Reposts wait while the original publication requires reconciliation, including old
+history entries marked `publication_pending`. New attempts track delivery in the
+queue and write publication history after Telegram returns the outcome.
 Check the source and destination before deciding how to resolve the command.
 Finished queue entries are kept for seven days. Edits waiting for a missing
 source message expire after one day. Cleanup leaves active and reconciliation entries

@@ -47,7 +47,7 @@ async def test_forwarded_post_returns_history_status(mocker, fields, expected):
     result = await check_post.check_post_waiting_input(make_forwarded_post(), Menu("/o/:check_post/", user_id=42))
 
     assert expected in result
-    query = db.scalar.await_args.args[0]
+    query = db.scalar.await_args_list[0].args[0]
     where = str(query.whereclause)
     assert "source_message_id" in where and "source_forward_from_message_id" in where
     assert set(query.whereclause.compile().params.values()) == {ORIGIN_ID, 17}

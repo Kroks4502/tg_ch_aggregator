@@ -25,8 +25,8 @@ ALL = [
 _mock_session = None
 
 
-def default_new_message_log_asserts(caplog, block_id: int = 0) -> None:
-    default_log_asserts(caplog=caplog, operation=Operation.NEW, block_id=block_id)
+def default_new_message_log_asserts(caplog) -> None:
+    default_log_asserts(caplog=caplog, operation=Operation.NEW)
 
 
 def setup_repeated(mocker: MockerFixture, return_value=...) -> MagicMock:

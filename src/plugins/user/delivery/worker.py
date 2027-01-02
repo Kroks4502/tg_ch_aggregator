@@ -5,33 +5,34 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import BigInteger, delete, or_, select, text, tuple_, update
+from sqlalchemy import and_, or_, select, text, tuple_, update
 from sqlalchemy.orm import aliased
 from telethon import errors
 from telethon.extensions import BinaryReader
-from telethon.tl.functions.messages import (
-    EditMessageRequest,
-    SendMediaRequest,
-    SendMessageRequest,
-    SendMultiMediaRequest,
-)
 
-from clients import defer_telegram_flood_wait
-from common.db_json_fields import DELIVERY_COMMAND_ID, PENDING_PUBLICATION
+from clients import defer_telegram_flood_wait, delivery_mutation
+from common.db_json_fields import PENDING_PUBLICATION
 from db import AsyncSessionLocal, get_engine
 from models import MessageHistory, Source, TelegramOutbox
-from plugins.user.delivery.queue import ORPHAN_EDIT_RETENTION, lock_source, pending_album
-from plugins.user.sources_monitoring.deleted_messages import _handle_deleted_message
+from plugins.user.delivery.queue import (
+    ORPHAN_EDIT_RETENTION,
+    READY_STATES,
+    UNCLAIMED_STATES,
+    lock_source,
+    pending_album,
+)
+from plugins.user.sources_monitoring.deleted_messages import delete_message
 from plugins.user.sources_monitoring.edited_message import edited_message
-from plugins.user.sources_monitoring.new_message import handle_new_messages
-from plugins.user.sources_monitoring.service_message import on_service_message
+from plugins.user.sources_monitoring.new_message import (
+    PublicationDependencyPendingError,
+    PublicationOutcomeUnknownError,
+    handle_new_messages,
+)
 from plugins.user.utils.telethon_helpers import PublicationDeferred
 
 logger = logging.getLogger(__name__)
 SENDER_LOCK = 905417552
 RETRY_DELAY = timedelta(seconds=30)
-_MUTATIONS = (EditMessageRequest, SendMessageRequest, SendMediaRequest, SendMultiMediaRequest)
-_MUTATION_METHODS = {"send_message", "send_file", "forward_messages", "delete_messages"}
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ class DeliveryBatch:
     event_ids: tuple[int, ...]
 
 
-async def _set_command(command, status, *, error=None, delay=None, clear_reservation=False):
+async def _set_command(command, status, *, error=None, delay=None):
     now = datetime.now(UTC)
     values = {"status": status, "last_error": error}
     if delay is not None:
@@ -63,56 +64,36 @@ async def _set_command(command, status, *, error=None, delay=None, clear_reserva
         )
         if result.rowcount != len(command.event_ids):
             raise RuntimeError(f"Telegram command {command.id} is no longer owned by this sender")
-        if clear_reservation:
-            await session.execute(_delete_publication_reservations([command.id]))
 
 
-class DeliveryClient:
-    """Persist the uncertainty boundary before a call that can change the destination."""
+class DeliveryAttempt:
+    """Fence Telegram mutations and distinguish rejected requests from uncertain outcomes."""
 
-    def __init__(self, client, command):
-        self.client = client
+    def __init__(self, command):
         self.command = command
-        self.delivery_command_id = command.id
         self.sending = False
         self.uncertain = False
 
-    async def _mutate(self, operation, *args, **kwargs):
+    async def mutate(self, operation, *args, **kwargs):
         await _set_command(self.command, "sending")
         self.sending = True
-        token = defer_telegram_flood_wait.set(True)
         try:
             return await operation(*args, **kwargs)
         except errors.FloodWaitError as error:
             self.sending = False
             raise PublicationDeferred(error.seconds) from error
+        except errors.MultiError as error:
+            if all(isinstance(item, errors.FloodWaitError) for item in error.exceptions):
+                self.sending = False
+                raise PublicationDeferred(max(item.seconds for item in error.exceptions)) from error
+            self.uncertain = True
+            raise
         except errors.BadRequestError:
             self.sending = False
             raise
         except Exception:
             self.uncertain = True
             raise
-        finally:
-            defer_telegram_flood_wait.reset(token)
-
-    async def send_read_acknowledge(self, *_args, **_kwargs):
-        # Read cursors are advanced by the durable scan command.
-        return None
-
-    async def __call__(self, request, *args, **kwargs):
-        if isinstance(request, _MUTATIONS):
-            return await self._mutate(self.client, request, *args, **kwargs)
-        return await self.client(request, *args, **kwargs)
-
-    def __getattr__(self, name):
-        method = getattr(self.client, name)
-        if name not in _MUTATION_METHODS:
-            return method
-
-        async def mutate(*args, **kwargs):
-            return await self._mutate(method, *args, **kwargs)
-
-        return mutate
 
 
 async def _claim_command():
@@ -143,7 +124,7 @@ async def _claim_command():
             sibling.source_id == TelegramOutbox.source_id,
             sibling.group_id == TelegramOutbox.group_id,
             sibling.kind == "new",
-            sibling.status.in_(("staged", "pending")),
+            sibling.status.in_(UNCLAIMED_STATES),
             (sibling.status == "staged") | (sibling.available_at > now),
         )
         .exists()
@@ -153,7 +134,7 @@ async def _claim_command():
             await session.execute(
                 select(TelegramOutbox.id, TelegramOutbox.source_id, TelegramOutbox.group_id)
                 .where(
-                    TelegramOutbox.status == "pending",
+                    TelegramOutbox.status.in_(READY_STATES),
                     TelegramOutbox.available_at <= now,
                     (TelegramOutbox.kind != "new") | ~earlier_publication,
                     (TelegramOutbox.group_id.is_(None)) | ~album_not_ready,
@@ -170,14 +151,14 @@ async def _claim_command():
             await lock_source(session, candidate.source_id)
             conditions = pending_album(candidate.source_id, candidate.group_id)
         else:
-            conditions = (TelegramOutbox.id == candidate.id, TelegramOutbox.status == "pending")
+            conditions = (TelegramOutbox.id == candidate.id, TelegramOutbox.status.in_(READY_STATES))
         events = (
             await session.scalars(
                 select(TelegramOutbox).where(*conditions).order_by(TelegramOutbox.message_id).with_for_update()
             )
         ).all()
         now = datetime.now(UTC)
-        if not events or any(event.status != "pending" or event.available_at > now for event in events):
+        if not events or any(event.status not in READY_STATES or event.available_at > now for event in events):
             return None, []
 
         attempts = max(event.attempts for event in events) + 1
@@ -257,28 +238,25 @@ async def _dispatch(client, command, events):
                 .where(
                     TelegramOutbox.source_id == command.source_id,
                     TelegramOutbox.message_id <= cutoff,
-                    TelegramOutbox.kind.in_(("new", "service")),
+                    TelegramOutbox.kind == "new",
                     TelegramOutbox.status.in_(("staged", "pending", "running", "sending")),
                 )
                 .limit(1)
             )
         if blocker is not None:
             return False
-        await client.client.send_read_acknowledge(command.source_id, max_id=cutoff)
+        await client.send_read_acknowledge(command.source_id, max_id=cutoff)
         return True
     history = await _history(command.source_id, [event.message_id for event in events])
     if kind == "delete":
         if history:
-            await _handle_deleted_message(client, command.source_id, events[0].message_id)
+            await delete_message(client, command.source_id, events[0].message_id)
         return True
 
     if kind == "new" and events[0].group_id is not None:
         await _ensure_album_can_be_published(command.source_id, events[0].group_id)
 
-    messages = [_restore_message(event.payload, client.client) for event in events]
-    if kind == "service":
-        await on_service_message(client, messages[0])
-        return True
+    messages = [_restore_message(event.payload, client) for event in events]
     if kind == "edit":
         if not history:
             return datetime.now(UTC) - command.created_at >= ORPHAN_EDIT_RETENTION
@@ -305,11 +283,33 @@ async def _dispatch(client, command, events):
         or item.data.get("first_message", {}).get("exception")
     }
     if remaining := [message for message in messages if message.id not in handled]:
+        await _wait_for_uncertain_original(events)
         await handle_new_messages(client, remaining)
-    history = await _history(command.source_id, [message.id for message in messages])
-    if any(item.data.get(PENDING_PUBLICATION) for item in history):
-        raise UncertainDeliveryError("Message history contains a pending publication")
     return True
+
+
+async def _wait_for_uncertain_original(events):
+    origins = {
+        (event.original_source_id or event.source_id, event.original_message_id or event.message_id) for event in events
+    }
+    async with AsyncSessionLocal() as session:
+        earlier = await session.scalar(
+            select(TelegramOutbox.id)
+            .where(
+                TelegramOutbox.kind == "new",
+                TelegramOutbox.status.in_(("sending", "reconcile")),
+                or_(
+                    tuple_(TelegramOutbox.source_id, TelegramOutbox.message_id).in_(origins),
+                    and_(
+                        TelegramOutbox.id < min(event.id for event in events),
+                        tuple_(TelegramOutbox.original_source_id, TelegramOutbox.original_message_id).in_(origins),
+                    ),
+                ),
+            )
+            .limit(1)
+        )
+    if earlier is not None:
+        raise PublicationDependencyPendingError(f"Publication {earlier} requires reconciliation")
 
 
 class UncertainDeliveryError(RuntimeError):
@@ -320,16 +320,21 @@ async def process_one(client) -> bool:
     command, events = await _claim_command()
     if command is None:
         return False
-    sender = DeliveryClient(client, command)
+    sender = DeliveryAttempt(command)
+    mutation_token = delivery_mutation.set(sender.mutate)
+    flood_token = defer_telegram_flood_wait.set(True)
     try:
-        completed = await _dispatch(sender, command, events)
+        completed = await _dispatch(client, command, events)
         if sender.uncertain:
             raise UncertainDeliveryError("Telegram mutation outcome is unknown")
-    except PublicationDeferred as error:
-        await _set_command(
-            command, "pending", error=str(error), delay=timedelta(seconds=error.seconds), clear_reservation=True
-        )
-    except UncertainDeliveryError as error:
+    except (PublicationDeferred, errors.FloodWaitError) as error:
+        if sender.sending:
+            await _set_command(command, "reconcile", error=str(error))
+        else:
+            await _set_command(command, "pending", error=str(error), delay=timedelta(seconds=max(1, error.seconds)))
+    except PublicationDependencyPendingError as error:
+        await _set_command(command, "waiting_origin", error=str(error), delay=RETRY_DELAY)
+    except (UncertainDeliveryError, PublicationOutcomeUnknownError) as error:
         logger.warning("Telegram command %s requires reconciliation: %s", command.id, error)
         await _set_command(command, "reconcile", error=str(error))
     except Exception as error:
@@ -341,23 +346,14 @@ async def process_one(client) -> bool:
             await _set_command(command, "done")
         else:
             await _set_command(command, "pending", delay=RETRY_DELAY)
+    finally:
+        defer_telegram_flood_wait.reset(flood_token)
+        delivery_mutation.reset(mutation_token)
     return True
-
-
-def _delete_publication_reservations(command_ids):
-    return delete(MessageHistory).where(
-        MessageHistory.category_message_id.is_(None),
-        MessageHistory.data[PENDING_PUBLICATION].as_boolean().is_(True),
-        MessageHistory.data[DELIVERY_COMMAND_ID].as_string().cast(BigInteger).in_(command_ids),
-    )
 
 
 async def _recover_interrupted_commands():
     async with AsyncSessionLocal() as session, session.begin():
-        # These reservations precede the durable send marker, so nothing was sent.
-        await session.execute(
-            _delete_publication_reservations(select(TelegramOutbox.id).where(TelegramOutbox.status == "running"))
-        )
         await session.execute(update(TelegramOutbox).where(TelegramOutbox.status == "running").values(status="pending"))
         result = await session.execute(
             update(TelegramOutbox)
